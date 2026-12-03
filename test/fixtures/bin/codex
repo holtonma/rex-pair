@@ -1,0 +1,114 @@
+#!/bin/bash
+# A stand-in for the Codex CLI. It behaves like `codex exec` and `codex exec resume`
+# closely enough for the review runner, and is driven entirely by MOCK_* variables:
+#
+#   MOCK_LOG            append one record per call: argv (one per line), cwd, stdin size
+#   MOCK_VERDICT        SHIP | HOLD | none (no verdict line)          default SHIP
+#   MOCK_EXIT           exit status                                     default 0
+#   MOCK_SLEEP          seconds to "think" before answering             default 0
+#   MOCK_THREAD         session ID announced by a new session           default thread-mock-1
+#   MOCK_STDERR         text written to stderr
+#   MOCK_NO_OUTPUT=1    don't write the -o file
+#   MOCK_CHILD_PIDFILE  start a background grandchild (sleep) and write its pid here
+#   MOCK_HELP_MISSING   a flag to leave out of `--help` output, e.g. --json
+#   MOCK_STARTED        touch this file once running (lets tests sync without sleeps)
+#   MOCK_RELEASE        after MOCK_STARTED, block until this file exists (60 s cap, then
+#                       exit 75), so a test can act while the reviewer is mid-round
+#   MOCK_BODY_FILE      write this file's content as the review instead (verdict ignored)
+set -u
+
+help_text() { # the flags codex-review checks for
+  local flags="--json --output-last-message -o --sandbox -s -C --cd"
+  [ -n "${MOCK_HELP_MISSING:-}" ] && flags="$(printf '%s' "$flags" | sed "s/${MOCK_HELP_MISSING}//g")"
+  printf 'Usage: codex exec [OPTIONS] [PROMPT]\n%s\n' "$flags"
+}
+
+# `codex exec --help` / `codex exec resume --help`
+for a in "$@"; do
+  if [ "$a" = --help ]; then
+    help_text
+    exit 0
+  fi
+done
+
+[ "${1:-}" = exec ] || {
+  echo "mock codex: only 'exec' is supported" >&2
+  exit 64
+}
+shift
+resume=""
+if [ "${1:-}" = resume ]; then
+  resume="$2"
+  shift 2
+fi
+
+out=""
+args=("$@")
+i=0
+while [ "$i" -lt "${#args[@]}" ]; do
+  case "${args[$i]}" in
+    -o | --output-last-message)
+      i=$((i + 1))
+      out="${args[$i]}"
+      ;;
+  esac
+  i=$((i + 1))
+done
+
+prompt="$(cat)"
+
+if [ -n "${MOCK_LOG:-}" ]; then
+  {
+    printf -- '--- call\n'
+    printf 'resume=%s\n' "$resume"
+    printf 'cwd=%s\n' "$(pwd -P)"
+    printf 'stdin_bytes=%s\n' "${#prompt}"
+    printf 'env_CODEX_REVIEW=%s\n' "${CODEX_REVIEW-<unset>}"
+    printf 'env_REX_PAIR=%s\n' "${REX_PAIR-<unset>}"
+    for a in "$@"; do printf 'arg=%s\n' "$a"; done
+  } >>"$MOCK_LOG"
+fi
+
+[ -n "${MOCK_STARTED:-}" ] && : >"$MOCK_STARTED"
+
+if [ -n "${MOCK_CHILD_PIDFILE:-}" ]; then
+  sleep 300 &
+  printf '%s\n' "$!" >"$MOCK_CHILD_PIDFILE"
+fi
+
+[ -n "${MOCK_STDERR:-}" ] && printf '%s\n' "$MOCK_STDERR" >&2
+
+thread="${resume:-${MOCK_THREAD:-thread-mock-1}}"
+[ -z "$resume" ] && printf '{"type":"thread.started","thread_id":"%s"}\n' "$thread"
+printf '{"type":"item.completed","item":{"type":"command_execution","command":"cat plan.md"}}\n'
+
+if [ -n "${MOCK_RELEASE:-}" ]; then
+  n=0
+  while [ ! -e "$MOCK_RELEASE" ]; do
+    n=$((n + 1))
+    [ "$n" -le 600 ] || exit 75
+    sleep 0.1
+  done
+fi
+
+if [ "${MOCK_SLEEP:-0}" != 0 ]; then
+  sleep "$MOCK_SLEEP"
+fi
+
+verdict="${MOCK_VERDICT:-SHIP}"
+body="Mock review (resume=${resume:-no}).
+
+1. High: something to fix."
+[ "$verdict" != none ] && body="$body
+
+VERDICT: $verdict"
+
+printf '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}\n'
+if [ -n "$out" ] && [ -z "${MOCK_NO_OUTPUT:-}" ]; then
+  if [ -n "${MOCK_BODY_FILE:-}" ]; then
+    cat "$MOCK_BODY_FILE" >"$out"
+  else
+    printf '%s\n' "$body" >"$out"
+  fi
+fi
+exit "${MOCK_EXIT:-0}"
