@@ -21,7 +21,7 @@ gate_entries() { jq '[.hooks.PreToolUse[]? | select(.matcher == "ExitPlanMode")]
   assert_output 1
   hook="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$SETTINGS")"
   assert [ -x "$hook" ]
-  run grep -c '^## Codex plan review' "$CLAUDE_MD"
+  run grep -c '^## rex-pair plan review' "$CLAUDE_MD"
   assert_output 1
 }
 
@@ -53,7 +53,7 @@ gate_entries() { jq '[.hooks.PreToolUse[]? | select(.matcher == "ExitPlanMode")]
 @test "install backs up settings.json first" {
   printf '{"model":"opus"}\n' >"$SETTINGS"
   cr_install
-  run cat "$SETTINGS.bak-codex-review"
+  run cat "$SETTINGS.bak-rex-pair"
   assert_output '{"model":"opus"}'
 }
 
@@ -87,10 +87,119 @@ gate_entries() { jq '[.hooks.PreToolUse[]? | select(.matcher == "ExitPlanMode")]
   assert_success
 }
 
-@test "the hook shim fails closed when the gate is on but the tool is missing" {
-  cr_install
+@test "the hook shim fails closed when the gate is on but rex-pair has gone" {
+  # Install from a throwaway copy, then delete the copy the shim points at.
+  prefix="$BATS_TEST_TMPDIR/prefix"
+  mkdir -p "$prefix"
+  cp -R "$REPO_ROOT/bin" "$REPO_ROOT/lib" "$REPO_ROOT/share" "$prefix/"
+  run "$prefix/bin/rex-pair" install
+  assert_success
   hook="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$SETTINGS")"
+  rm -rf "$prefix"
   run env "$CR_ENV_ON=1" "$hook" <<<'{}'
   assert_equal "$status" 2
   assert_output --partial 'missing'
+}
+
+# ---- rex-pair install: new guarantees ------------------------------------------------------
+
+v5_settings() { # a settings.json with codex-review v5's gate entry and odd formatting
+  cat >"$SETTINGS" <<'JSON'
+{
+    "model":   "opus",
+    "hooks": { "PreToolUse": [ { "matcher": "ExitPlanMode",
+       "hooks": [ { "type": "command", "command": "/x/.claude/hooks/codex-ship-gate.sh", "timeout": 10 } ] } ] }
+}
+JSON
+}
+
+@test "install --dry-run shows the changes and writes nothing" {
+  v5_settings
+  cp "$SETTINGS" "$BATS_TEST_TMPDIR/before"
+  cr_install --dry-run
+  assert_success
+  assert_output --partial 'dry run'
+  assert_output --partial 'rex-pair-gate'
+  run cmp "$SETTINGS" "$BATS_TEST_TMPDIR/before"
+  assert_success
+  assert [ ! -e "$CLAUDE_MD" ]
+  assert [ ! -e "$HOME/.claude/hooks/rex-pair-gate.sh" ]
+  assert [ ! -e "$SETTINGS.bak-rex-pair" ]
+}
+
+@test "install leaves a codex-review v5 entry and rule alone; uninstall restores the exact bytes" {
+  v5_settings
+  printf '<!-- >>> codex-review >>> -->\n## Codex plan review\n<!-- <<< codex-review <<< -->\n' >"$CLAUDE_MD"
+  cp "$SETTINGS" "$BATS_TEST_TMPDIR/settings.before"
+  cp "$CLAUDE_MD" "$BATS_TEST_TMPDIR/claude.before"
+
+  cr_install
+  assert_success
+  run jq -r '[.hooks.PreToolUse[].hooks[].command] | join(" ")' "$SETTINGS"
+  assert_output --partial 'codex-ship-gate.sh'
+  assert_output --partial 'rex-pair-gate.sh'
+  run grep -c 'Codex plan review' "$CLAUDE_MD"
+  assert_output 1
+
+  cr_install # a second install must not replace the pre-install backup
+  cr_uninstall
+  assert_success
+  run cmp "$SETTINGS" "$BATS_TEST_TMPDIR/settings.before"
+  assert_success
+  run cmp "$CLAUDE_MD" "$BATS_TEST_TMPDIR/claude.before"
+  assert_success
+  assert [ ! -e "$HOME/.claude/hooks/rex-pair-gate.sh" ]
+}
+
+@test "the rule and the hook use rex-pair's full path, quoted, even with spaces and quotes in it" {
+  prefix="$BATS_TEST_TMPDIR/it's a prefix"
+  mkdir -p "$prefix"
+  cp -R "$REPO_ROOT/bin" "$REPO_ROOT/lib" "$REPO_ROOT/share" "$prefix/"
+  run "$prefix/bin/rex-pair" install
+  assert_success
+  quoted="'$BATS_TEST_TMPDIR/it'\\''s a prefix/bin/rex-pair'"
+  run grep -F "$quoted review --start --run RUN" "$CLAUDE_MD"
+  assert_success
+  run grep -c '@REX_PAIR@' "$CLAUDE_MD"
+  assert_output 0
+  # The shim really runs that rex-pair: with the gate on, it reaches check-hook.
+  hook="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$SETTINGS")"
+  run env "$CR_ENV_ON=1" "$hook" <<<'{}'
+  assert_equal "$status" 2
+  assert_output --partial "doesn't give the hook the plan path"
+}
+
+@test "install never touches ~/.zshrc" {
+  printf '# mine\n' >"$HOME/.zshrc"
+  cr_install
+  run cat "$HOME/.zshrc"
+  assert_output '# mine'
+}
+
+@test "uninstall restores a CLAUDE.md that had no final newline byte for byte" {
+  printf '# My rules\nno newline at the end' >"$CLAUDE_MD"
+  cp "$CLAUDE_MD" "$BATS_TEST_TMPDIR/claude.before"
+  cr_install
+  cr_install
+  cr_uninstall
+  assert_success
+  run cmp "$CLAUDE_MD" "$BATS_TEST_TMPDIR/claude.before"
+  assert_success
+}
+
+@test "uninstall removes a settings.json that install created, if nothing else was added" {
+  rm -f "$SETTINGS"
+  cr_install
+  assert [ -f "$SETTINGS" ]
+  cr_uninstall
+  assert_success
+  assert [ ! -e "$SETTINGS" ]
+}
+
+@test "uninstall keeps a settings.json that install created if the user added to it" {
+  rm -f "$SETTINGS"
+  cr_install
+  jq '.model = "opus"' "$SETTINGS" >"$SETTINGS.new" && mv "$SETTINGS.new" "$SETTINGS"
+  cr_uninstall
+  assert_equal "$(jq -c . "$SETTINGS")" '{"model":"opus"}'
 }

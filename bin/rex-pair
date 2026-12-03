@@ -1,0 +1,265 @@
+#!/bin/bash
+# rex-pair: a read-only reviewer agent reviews Claude Code's plans, round by round, and an
+# ExitPlanMode gate only lets a plan through once the reviewer says SHIP for its exact text.
+# Works with bash 3.2 (macOS) and later, and on Linux. Needs jq and shasum or sha256sum.
+set -u
+
+REX_PAIR_VERSION=0.1.0-dev
+
+# ---- Where am I ------------------------------------------------------------------------
+# REX_PAIR_SELF is how this command was reached (kept as-is, so a ~/.local/bin link stays
+# valid across upgrades); REX_PAIR_HOME is the real install folder, found through links.
+abs_path() { # PATH -> absolute path, without resolving the last component
+  case "$1" in
+    /*) printf '%s' "$1" ;;
+    */*) printf '%s/%s' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")" ;;
+    *) command -v "$1" ;;
+  esac
+}
+REX_PAIR_SELF="$(abs_path "$0")"
+_p="$REX_PAIR_SELF"
+while [ -L "$_p" ]; do
+  _t="$(readlink "$_p")"
+  case "$_t" in /*) _p="$_t" ;; *) _p="$(dirname "$_p")/$_t" ;; esac
+done
+REX_PAIR_HOME="$(cd -P "$(dirname "$_p")/.." && pwd -P)"
+LIB_DIR="$REX_PAIR_HOME/lib/rex-pair"
+SHARE_DIR="$REX_PAIR_HOME/share/rex-pair"
+unset _p _t
+
+# shellcheck source=../lib/rex-pair/common.sh
+. "$LIB_DIR/common.sh"
+# shellcheck source=../lib/rex-pair/plan.sh
+. "$LIB_DIR/plan.sh"
+# shellcheck source=../lib/rex-pair/proc.sh
+. "$LIB_DIR/proc.sh"
+# shellcheck source=../lib/rex-pair/round.sh
+. "$LIB_DIR/round.sh"
+# shellcheck source=../lib/rex-pair/gate.sh
+. "$LIB_DIR/gate.sh"
+# shellcheck source=../lib/rex-pair/install.sh
+. "$LIB_DIR/install.sh"
+
+# ---- Configuration --------------------------------------------------------------------
+PLANS_ROOT="${REX_PAIR_PLANS:-$HOME/.claude/plans}"
+TIMEOUT="${REX_PAIR_TIMEOUT:-1200}"
+case "$TIMEOUT" in '' | *[!0-9]*) die "REX_PAIR_TIMEOUT must be a number of seconds: $TIMEOUT" ;; esac
+
+load_reviewer() { # NAME
+  case "$1" in
+    '' | *[!a-z0-9-]*) die "unknown reviewer: $1" ;;
+  esac
+  [ -f "$LIB_DIR/reviewers/$1.sh" ] || die "unknown reviewer: $1 (available: $(available_reviewers))"
+  # shellcheck source=../lib/rex-pair/reviewers/codex.sh
+  . "$LIB_DIR/reviewers/$1.sh"
+}
+
+available_reviewers() {
+  local f out=""
+  for f in "$LIB_DIR"/reviewers/*.sh; do
+    f="$(basename "$f" .sh)"
+    out="${out:+$out, }$f"
+  done
+  printf '%s' "$out"
+}
+
+usage() {
+  cat <<EOF
+rex-pair $REX_PAIR_VERSION: a reviewer agent reviews Claude Code plans; ExitPlanMode waits for SHIP.
+
+Usage:
+  rex-pair review --start --run RUN -- PLAN   start a new review of PLAN (round 1)
+  rex-pair review --run RUN -- PLAN           run the next round of review RUN
+  rex-pair review --diff --run RUN [--base REF] -- PLAN
+                                              audit the implemented changes against PLAN
+  rex-pair check -- PLAN                      what the ExitPlanMode gate would decide (exit 0 / 2)
+  rex-pair check-hook                         the same, reading Claude Code's hook JSON on stdin
+  rex-pair skip -- PLAN                       let ExitPlanMode through for PLAN's current text
+  rex-pair stop [--force] -- PLAN             end a reviewer left over from a crash; clear its lock
+                                              (--force also ends a review that is still running)
+  rex-pair dir -- PLAN                        print the folder holding PLAN's reviews
+  rex-pair install [--dry-run] | uninstall    add or remove the hook and the CLAUDE.md rule
+  rex-pair --version | --help
+
+PLAN is a .md file in ~/.claude/plans. RUN is an ID you make up: 8-64 characters from
+a-z, 0-9 and -. A new review reads the repo in REX_PAIR_REPO.
+
+Environment:
+  REX_PAIR=1          turns the gate on for a Claude session (rex-pair open sets it)
+  REX_PAIR_REPO       the repo a new review reads
+  REX_PAIR_REVIEWER   reviewer for a new review: $(available_reviewers) (default codex)
+  REX_PAIR_PLANS      plans folder (default ~/.claude/plans)
+  REX_PAIR_TIMEOUT    seconds per round before the reviewer is stopped (default 1200)
+  REX_PAIR_RUBRIC     your own plan-review instructions, replacing the built-in ones
+  REX_PAIR_CODEX_BIN  the codex command (default codex)
+  REX_PAIR_CLAUDE_BIN the claude command, for the claude reviewer (default claude)
+  REX_PAIR_CLAUDE_MODEL  model for the claude reviewer (default: Claude Code's default)
+EOF
+}
+
+# ---- Commands ---------------------------------------------------------------------------
+cmd_review() {
+  local mode="round" run="" base=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --start) mode="start" ;;
+      --diff) mode="diff" ;;
+      --run)
+        [ $# -ge 2 ] || die "--run needs a review ID."
+        shift
+        run="$1"
+        ;;
+      --base)
+        [ $# -ge 2 ] || die "--base needs a git ref."
+        shift
+        base="$1"
+        ;;
+      --)
+        shift
+        break
+        ;;
+      *) die "unknown option for review: $1 (see --help)" ;;
+    esac
+    shift
+  done
+  [ -n "$run" ] || die "review needs --run RUN (see --help)."
+  [ -z "$base" ] || [ "$mode" = diff ] || die "--base only applies to --diff."
+  need_basics
+  valid_run "$run"
+  resolve_plan "${1:-}"
+
+  if [ "$mode" = start ]; then
+    local repo reviewer="${REX_PAIR_REVIEWER:-codex}"
+    load_reviewer "$reviewer"
+    reviewer_check
+    [ -n "${REX_PAIR_REPO:-}" ] || die "REX_PAIR_REPO is not set (rex-pair open sets it). Set it to the repo the reviewer should read."
+    repo="$(cd -P "$REX_PAIR_REPO" 2>/dev/null && pwd -P)" || die "no such repo: $REX_PAIR_REPO"
+    take_lock
+    trap drop_lock EXIT
+    local cur
+    cur="$(current_run)"
+    [ -n "$cur" ] && [ -d "$PLANDIR/runs/$cur" ] && recover "$PLANDIR/runs/$cur"
+    mkdir -p "$PLANDIR/runs"
+    mkdir "$PLANDIR/runs/$run" 2>/dev/null || die "review ID $run is already used for this plan; pick a new one."
+    local head
+    head="$(git -C "$repo" rev-parse --verify --quiet HEAD 2>/dev/null)" || head=""
+    jq -n --arg plan "$REAL" --arg repo "$repo" --arg t "$(now)" --arg reviewer "$reviewer" --arg base "$head" \
+      '{plan: $plan, repo: $repo, created_at: $t, reviewer: $reviewer,
+        base: (if $base == "" then null else $base end), session: null}' |
+      publish "$PLANDIR/runs/$run/run.json"
+    printf '%s\n' "$run" | publish "$PLANDIR/current"
+    printf 'rex-pair: review %s of %s (reviewer: %s)\n  files: %s\n' "$run" "$REAL" "$reviewer" "$PLANDIR/runs/$run"
+    run_round "$run" round
+    return
+  fi
+
+  [ -f "$PLANDIR/runs/$run/run.json" ] || die "no review $run for this plan; start one with --start."
+  [ "$(current_run)" = "$run" ] || die "review $run is not this plan's current review; start a new one with --start."
+  load_reviewer "$(jq -r '.reviewer // "codex"' "$PLANDIR/runs/$run/run.json")"
+  reviewer_check
+  take_lock
+  trap drop_lock EXIT
+  recover "$PLANDIR/runs/$run"
+  run_round "$run" "$mode" "$base"
+}
+
+cmd_skip() {
+  need_basics
+  resolve_plan "${1:-}"
+  local run sha
+  run="$(current_run)"
+  [ -n "$run" ] && [ -d "$PLANDIR/runs/$run" ] ||
+    die "no review of this plan to skip; nothing blocks it unless REX_PAIR=1 and a review was started."
+  sha="$(sha_file "$REAL")"
+  : >"$PLANDIR/runs/$run/skip-$sha"
+  printf 'rex-pair: ExitPlanMode is allowed for the current text of %s\n' "$REAL"
+}
+
+cmd_stop() { # [--force] PLAN
+  local force=0
+  if [ "${1:-}" = --force ]; then
+    force=1
+    shift
+  fi
+  [ "${1:-}" = -- ] && shift
+  need_basics
+  resolve_plan "${1:-}"
+  local run s pre id holder i
+  run="$(current_run)"
+  [ -n "$run" ] || die "no review of this plan."
+
+  # A runner that is still alive (and is still the same process) is a live review, not a
+  # leftover: leave it alone unless told to end it.
+  for s in "$PLANDIR/runs/$run"/round-*.status.json "$PLANDIR/runs/$run"/diff-*.status.json; do
+    [ -f "$s" ] || continue
+    [ "$(jq -r '.outcome' "$s")" = running ] || continue
+    pre="${s%.status.json}"
+    id="$(round_runner_id "$pre")"
+    if id_alive "$id"; then
+      [ "$force" = 1 ] ||
+        die "$(basename "$pre") is running (pid ${id%%@*}). Wait for it, or end it with: $(cmd_for stop --force)"
+      kill -TERM "${id%%@*}" 2>/dev/null
+    fi
+    stop_round_group "$pre"
+  done
+
+  # Give a stopped runner a moment to clean up and release its own lock.
+  i=0
+  while [ -L "$PLANDIR/lock" ] && id_alive "$(lock_owner)" && [ "$i" -lt 50 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ -L "$PLANDIR/lock" ] || [ -e "$PLANDIR/lock" ]; then
+    holder="$(lock_owner)"
+    test_pause stop-before-clear
+    id_alive "$holder" &&
+      die "the lock is held by a running process (pid ${holder%%@*}); not clearing it."
+    # Re-read right before removing: never remove a lock that changed hands meanwhile.
+    [ "$(lock_owner)" = "$holder" ] ||
+      die "the lock changed while stopping (now held by pid $(lock_owner | cut -d@ -f1)); not clearing it."
+    rm -f "$PLANDIR/lock"
+  fi
+  recover "$PLANDIR/runs/$run"
+  printf 'rex-pair: stopped; the next round can run.\n'
+}
+
+cmd_dir() {
+  need_basics
+  resolve_plan "${1:-}"
+  printf '%s\n' "$PLANDIR"
+}
+
+main() {
+  [ $# -gt 0 ] || {
+    usage >&2
+    exit 2
+  }
+  local cmd="$1"
+  shift
+  case "$cmd" in
+    review) cmd_review "$@" ;;
+    stop) cmd_stop "$@" ;;
+    check | skip | dir)
+      [ "${1:-}" = -- ] && shift
+      case "$cmd" in
+        check) check_plan "${1:-}" ;;
+        skip) cmd_skip "${1:-}" ;;
+        dir) cmd_dir "${1:-}" ;;
+      esac
+      ;;
+    check-hook) check_hook ;;
+    install)
+      case "${1:-}" in
+        '') do_install 0 ;;
+        --dry-run) do_install 1 ;;
+        *) die "unknown option for install: $1" ;;
+      esac
+      ;;
+    uninstall) do_uninstall ;;
+    -h | --help | help) usage ;;
+    -V | --version | version) printf 'rex-pair %s\n' "$REX_PAIR_VERSION" ;;
+    *) die "unknown command: $cmd (see --help)" ;;
+  esac
+}
+
+main "$@"

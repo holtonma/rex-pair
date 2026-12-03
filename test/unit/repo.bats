@@ -3,10 +3,10 @@
 
 load '../helpers'
 
-# Shell scripts under version control (by shebang), excluding the unmodified legacy import.
+# Shell scripts under version control (by shebang).
 shell_scripts() {
   git -C "$REPO_ROOT" ls-files -co --exclude-standard | while IFS= read -r f; do
-    case "$f" in legacy/* | *.bats) continue ;; esac
+    case "$f" in *.bats) continue ;; esac
     [[ -f "$REPO_ROOT/$f" ]] || continue
     case "$(head -n 1 "$REPO_ROOT/$f")" in '#!'*sh) printf '%s\n' "$f" ;; esac
   done

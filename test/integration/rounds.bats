@@ -34,7 +34,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
   assert_equal "$(status_of rev-ship-01 verdict round-1)" SHIP
   assert_equal "$(status_of rev-ship-01 plan_sha round-1)" "$(plan_sha)"
   refute [ "$(status_of rev-ship-01 finished_at round-1)" = null ]
-  assert_equal "$(jq -r .codex_session "$rd/run.json")" thread-mock-1
+  assert_equal "$(jq -r .session "$rd/run.json")" thread-mock-1
   assert_equal "$(jq -r .repo "$rd/run.json")" "$TREPO"
   assert_equal "$(cat "$(plan_dir)/current")" rev-ship-01
 }
@@ -52,7 +52,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
   assert_success
   rd="$(run_dir rev-resume-1)"
   assert_equal "$(status_of rev-resume-1 verdict round-2)" SHIP
-  assert_equal "$(status_of rev-resume-1 codex_session round-2)" thread-mock-1
+  assert_equal "$(status_of rev-resume-1 session round-2)" thread-mock-1
   run grep -c '^resume=thread-mock-1$' "$MOCK_LOG"
   assert_output 1
   run grep -F "$rd/round-1.review.md" "$rd/round-2.prompt.txt"
@@ -84,10 +84,10 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 }
 
 @test "--start needs a repo in the environment" {
-  unset CODEX_REVIEW_REPO
+  unset REX_PAIR_REPO
   cr_start rev-norepo-1
   assert_equal "$status" 2
-  assert_output --partial 'CODEX_REVIEW_REPO is not set'
+  assert_output --partial 'REX_PAIR_REPO is not set'
 }
 
 @test "a review ID can't be reused for the same plan" {
@@ -144,7 +144,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 
 @test "timeout: the whole reviewer process group is ended and the outcome is timeout" {
   pidfile="$BATS_TEST_TMPDIR/child.pid"
-  CODEX_REVIEW_TIMEOUT=2 MOCK_SLEEP=60 MOCK_CHILD_PIDFILE="$pidfile" cr_start rev-tmout-01
+  REX_PAIR_TIMEOUT=2 MOCK_SLEEP=60 MOCK_CHILD_PIDFILE="$pidfile" cr_start rev-tmout-01
   assert_failure
   assert_equal "$(status_of rev-tmout-01 outcome round-1)" timeout
   assert wait_for 15 dead "$(cat "$pidfile")"
@@ -194,10 +194,11 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
   kill -9 "$CR_BG_PID"
   assert wait_for 15 dead "$CR_BG_PID"
 
+  # The dead runner's lock fails closed (no automatic reclaim) and says how to recover.
   cr_round rev-crash-01
   assert_equal "$status" 2
-  assert_output --partial 'still running'
-  assert_output --partial -- '--stop'
+  assert_output --partial 'stale lock'
+  assert_output --partial ' stop -- '
 
   cr_stop
   assert_success
@@ -207,28 +208,6 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
   MOCK_VERDICT=SHIP cr_round rev-crash-01
   assert_success
   assert_equal "$(status_of rev-crash-01 verdict round-2)" SHIP
-}
-
-@test "a lock held by a live process refuses a second round" {
-  cr_start rev-lock-001
-  sleep 60 3>&- &
-  holder=$!
-  mkdir "$(plan_dir)/lock"
-  printf '%s\n' "$holder" >"$(plan_dir)/lock/pid"
-  cr_round rev-lock-001
-  assert_equal "$status" 2
-  assert_output --partial "pid $holder"
-  kill "$holder"
-  wait "$holder" 2>/dev/null || true
-}
-
-@test "a lock left by a dead process is cleared and the round runs (v5 behavior)" {
-  cr_start rev-stale-01
-  mkdir "$(plan_dir)/lock"
-  printf '999999\n' >"$(plan_dir)/lock/pid"
-  MOCK_VERDICT=SHIP cr_round rev-stale-01
-  assert_success
-  assert [ ! -e "$(plan_dir)/lock" ]
 }
 
 @test "editing the plan during a round: the round reviews the frozen copy, the gate sees the change" {
@@ -247,4 +226,145 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
   cr_check
   assert_equal "$status" 2
   assert_output --partial 'plan changed'
+}
+
+# ---- Restructure: fixes and new behavior (each fails on v5) ---------------------------------
+
+@test "stop also ends a stuck diff audit, so the next audit can run (v5 defect 1)" {
+  cr_start rev-stopdiff
+  started="$BATS_TEST_TMPDIR/started"
+  rd="$(run_dir rev-stopdiff)"
+  MOCK_SLEEP=120 MOCK_STARTED="$started" "$CR" review --diff --run rev-stopdiff -- "$PLAN" >/dev/null 2>&1 3>&- &
+  CR_BG_PID=$!
+  assert wait_for 15 test -f "$started"
+  assert wait_for 15 test "$(jq -r '.pgid // empty' "$rd/diff-1.status.json" 2>/dev/null)" != ""
+  pgid="$(jq -r .pgid "$rd/diff-1.status.json")"
+  kill -9 "$CR_BG_PID"
+  assert wait_for 15 dead "$CR_BG_PID"
+
+  cr_stop
+  assert_success
+  assert wait_for 15 dead "-$pgid"
+  assert_equal "$(status_of rev-stopdiff outcome diff-1)" abandoned
+  MOCK_VERDICT=SHIP cr_diff rev-stopdiff
+  assert_success
+}
+
+@test "a failed round leaves no review.md.tmp behind (v5 defect 3)" {
+  MOCK_EXIT=1 cr_start rev-tmpgone
+  assert_failure
+  run ls "$(run_dir rev-tmpgone)"
+  refute_output --partial '.tmp'
+}
+
+@test "help text is generated, not read from the script's own lines (v5 defect 4)" {
+  run "$CR" --help
+  assert_success
+  assert_output --partial 'review --start --run RUN -- PLAN'
+  assert_output --partial 'REX_PAIR_REVIEWER'
+  run "$CR"
+  assert_equal "$status" 2
+  assert_output --partial 'Usage:'
+}
+
+@test "a diff audit covers committed and uncommitted changes since the review's base (R1-5)" {
+  cr_start rev-base-001
+  base="$(git -C "$TREPO" rev-parse HEAD)"
+  assert_equal "$(jq -r .base "$(run_dir rev-base-001)/run.json")" "$base"
+  printf 'committed change\n' >>"$TREPO/file.txt"
+  git -C "$TREPO" commit -qam step
+  printf 'uncommitted change\n' >"$TREPO/other.txt"
+  git -C "$TREPO" add other.txt
+  printf 'brand new\n' >"$TREPO/untracked.txt"
+
+  cr_diff rev-base-001
+  assert_success
+  rd="$(run_dir rev-base-001)"
+  run cat "$rd/diff-1.patch"
+  assert_output --partial '+committed change'
+  assert_output --partial '+uncommitted change'
+  assert_output --partial 'untracked.txt'
+  assert_equal "$(status_of rev-base-001 base_commit diff-1)" "$base"
+  run grep -F "$base" "$rd/diff-1.prompt.txt"
+  assert_success
+}
+
+@test "--base audits from another commit; a bad ref is refused" {
+  cr_start rev-base-002
+  printf 'one\n' >>"$TREPO/file.txt"
+  git -C "$TREPO" commit -qam one
+  mid="$(git -C "$TREPO" rev-parse HEAD)"
+  printf 'two\n' >>"$TREPO/file.txt"
+  git -C "$TREPO" commit -qam two
+
+  cr_diff rev-base-002 "$PLAN" --base "$mid"
+  assert_success
+  run cat "$(run_dir rev-base-002)/diff-1.patch"
+  assert_output --partial '+two'
+  refute_output --partial '+one'
+
+  cr_diff rev-base-002 "$PLAN" --base no-such-ref
+  assert_equal "$status" 2
+  assert_output --partial 'is not a commit'
+}
+
+@test "--base is only for --diff" {
+  cr_start rev-base-003
+  run "$CR" review --run rev-base-003 --base HEAD -- "$PLAN"
+  assert_equal "$status" 2
+  assert_output --partial 'only applies to --diff'
+}
+
+@test "the reviewer never sees the variables that switch the gate on" {
+  REX_PAIR=1 CODEX_REVIEW=1 cr_start rev-envgone
+  assert_success
+  run grep '^env_' "$MOCK_LOG"
+  assert_line 'env_CODEX_REVIEW=<unset>'
+  assert_line 'env_REX_PAIR=<unset>'
+}
+
+@test "run.json and each status record the reviewer" {
+  cr_start rev-reviewer
+  assert_equal "$(jq -r .reviewer "$(run_dir rev-reviewer)/run.json")" codex
+  assert_equal "$(status_of rev-reviewer reviewer round-1)" codex
+}
+
+@test "an unknown reviewer is refused before anything is written" {
+  REX_PAIR_REVIEWER=nope cr_start rev-badrev1
+  assert_equal "$status" 2
+  assert_output --partial 'unknown reviewer: nope'
+  REX_PAIR_REVIEWER='../../etc' cr_start rev-badrev2
+  assert_equal "$status" 2
+  assert [ ! -d "$(run_dir rev-badrev1)" ]
+}
+
+@test "dir prints the plan's review folder" {
+  run "$CR" dir -- "$PLAN"
+  assert_success
+  assert_output "$(plan_dir)"
+}
+
+@test "messages give runnable commands with the full path and a quoted plan path" {
+  odd="$PLANS/it's.md"
+  cp "$PLAN" "$odd"
+  cr_check "$odd"
+  assert_equal "$status" 2
+  assert_output --partial "'$CR' review --start"
+  assert_output --partial "-- '$PLANS/it'\\''s.md'"
+}
+
+@test "a second diff audit's prompt lists the earlier audit, and both prompts end with the reviewer's tools" {
+  cr_start rev-diff2-001
+  printf 'x\n' >>"$TREPO/file.txt"
+  MOCK_VERDICT=HOLD cr_diff rev-diff2-001
+  MOCK_VERDICT=SHIP cr_diff rev-diff2-001
+  rd="$(run_dir rev-diff2-001)"
+  run grep -A1 'Your earlier audits:' "$rd/diff-2.prompt.txt"
+  assert_output --partial "$rd/diff-1.review.md"
+  run grep -c 'Your earlier audits:' "$rd/diff-1.prompt.txt"
+  assert_output 0
+  for f in round-1 diff-1 diff-2; do
+    run tail -n 1 "$rd/$f.prompt.txt"
+    assert_output --partial 'Your tools:'
+  done
 }

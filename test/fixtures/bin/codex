@@ -14,6 +14,7 @@
 #   MOCK_STARTED        touch this file once running (lets tests sync without sleeps)
 #   MOCK_RELEASE        after MOCK_STARTED, block until this file exists (60 s cap, then
 #                       exit 75), so a test can act while the reviewer is mid-round
+#   MOCK_FAIL_EVENT     emit Codex's error + turn.failed events with this message, exit 1
 #   MOCK_BODY_FILE      write this file's content as the review instead (verdict ignored)
 set -u
 
@@ -93,6 +94,12 @@ fi
 
 if [ "${MOCK_SLEEP:-0}" != 0 ]; then
   sleep "$MOCK_SLEEP"
+fi
+
+if [ -n "${MOCK_FAIL_EVENT:-}" ]; then
+  printf '{"type":"error","message":"%s"}\n' "$MOCK_FAIL_EVENT"
+  printf '{"type":"turn.failed","error":{"message":"%s"}}\n' "$MOCK_FAIL_EVENT"
+  exit 1
 fi
 
 verdict="${MOCK_VERDICT:-SHIP}"
