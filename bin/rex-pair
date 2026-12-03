@@ -90,7 +90,8 @@ Usage:
   rex-pair next --run RUN (--round | --audit) -- PLAN
                                               the number the next round or audit will get
   rex-pair dir -- PLAN                        print the folder holding PLAN's reviews
-  rex-pair check -- PLAN                      what the ExitPlanMode gate would decide (exit 0 / 2)
+  rex-pair check [--dry-run] -- PLAN          what the ExitPlanMode gate would decide (exit 0 / 2);
+                                              --dry-run also shows it relocks if PLAN is edited
   rex-pair check-hook                         the same, reading Claude Code's hook JSON on stdin
 
   When something goes wrong:
@@ -196,10 +197,14 @@ cmd_skip() {
   resolve_plan "${1:-}"
   local run sha
   run="$(current_run)"
-  [ -n "$run" ] && [ -d "$PLANDIR/runs/$run" ] ||
-    die "no review of this plan to skip; nothing blocks it unless REX_PAIR=1 and a review was started."
   sha="$(sha_file "$REAL")"
-  : >"$PLANDIR/runs/$run/skip-$sha"
+  if [ -n "$run" ] && [ -d "$PLANDIR/runs/$run" ]; then
+    : >"$PLANDIR/runs/$run/skip-$sha"
+  else
+    # No review yet: skip the plan itself, for its exact text, until a review starts.
+    mkdir -p "$PLANDIR" || die "cannot create $PLANDIR"
+    : >"$PLANDIR/skip-$sha"
+  fi
   printf 'rex-pair: ExitPlanMode is allowed for the current text of %s\n' "$REAL"
 }
 
@@ -268,6 +273,13 @@ main() {
     review) cmd_review "$@" ;;
     stop) cmd_stop "$@" ;;
     check | skip | dir)
+      if [ "$cmd" = check ] && [ "${1:-}" = --dry-run ]; then
+        shift
+        [ "${1:-}" = -- ] && shift
+        need_basics
+        check_dry_run "${1:-}"
+        exit $?
+      fi
       [ "${1:-}" = -- ] && shift
       case "$cmd" in
         check) check_plan "${1:-}" ;;
