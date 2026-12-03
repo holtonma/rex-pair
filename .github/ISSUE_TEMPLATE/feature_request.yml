@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest an improvement or a new reviewer adapter.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What do you propose?
+      description: For a new reviewer, say how it runs headless, how it is held read-only, and how it resumes a session.

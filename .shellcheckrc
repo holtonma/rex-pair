@@ -1,0 +1,4 @@
+# Follow `source` statements so lib/ functions are checked where they are used.
+external-sources=true
+# Opt-in checks that catch real bugs in this codebase's style.
+enable=avoid-nullary-conditions,deprecate-which,quote-safe-variables
