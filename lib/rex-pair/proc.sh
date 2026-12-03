@@ -161,6 +161,9 @@ take_lock() {
   holder="$(lock_owner)"
   test_pause lock-busy
   if id_alive "$holder"; then
+    # Not a failure to report to `wait` (wait.sh): its round may be the one being waited for.
+    # shellcheck disable=SC2034
+    ATTEMPT_FILE=""
     die "another rex-pair (pid ${holder%%@*}) is working on this plan."
   fi
   die "stale lock from a process that is gone (pid ${holder%%@*}). If no review of this plan is running, clear it with: $(cmd_for stop)"

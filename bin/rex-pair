@@ -39,6 +39,12 @@ unset _p _t
 . "$LIB_DIR/gate.sh"
 # shellcheck source=../lib/rex-pair/install.sh
 . "$LIB_DIR/install.sh"
+# shellcheck source=../lib/rex-pair/wait.sh
+. "$LIB_DIR/wait.sh"
+# shellcheck source=../lib/rex-pair/open.sh
+. "$LIB_DIR/open.sh"
+# shellcheck source=../lib/rex-pair/doctor.sh
+. "$LIB_DIR/doctor.sh"
 
 # ---- Configuration --------------------------------------------------------------------
 PLANS_ROOT="${REX_PAIR_PLANS:-$HOME/.claude/plans}"
@@ -68,31 +74,44 @@ usage() {
 rex-pair $REX_PAIR_VERSION: a reviewer agent reviews Claude Code plans; ExitPlanMode waits for SHIP.
 
 Usage:
+  rex-pair open [REPO] [--reviewer NAME] [-- CLAUDE-ARGS...]
+                                              a Rex session: Claude left, review pane right
+  rex-pair doctor                             check the install; say how to fix problems
+  rex-pair install [--dry-run] [--migrate-legacy-zsh] | uninstall
+                                              add or remove the hook and the CLAUDE.md rule
+
+  Used by Claude, following the rule that install adds (you rarely type these):
   rex-pair review --start --run RUN -- PLAN   start a new review of PLAN (round 1)
   rex-pair review --run RUN -- PLAN           run the next round of review RUN
   rex-pair review --diff --run RUN [--base REF] -- PLAN
                                               audit the implemented changes against PLAN
+  rex-pair wait --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
+                                              wait for that round or audit; print how it ended
+  rex-pair next --run RUN (--round | --audit) -- PLAN
+                                              the number the next round or audit will get
+  rex-pair dir -- PLAN                        print the folder holding PLAN's reviews
   rex-pair check -- PLAN                      what the ExitPlanMode gate would decide (exit 0 / 2)
   rex-pair check-hook                         the same, reading Claude Code's hook JSON on stdin
+
+  When something goes wrong:
   rex-pair skip -- PLAN                       let ExitPlanMode through for PLAN's current text
   rex-pair stop [--force] -- PLAN             end a reviewer left over from a crash; clear its lock
                                               (--force also ends a review that is still running)
-  rex-pair dir -- PLAN                        print the folder holding PLAN's reviews
-  rex-pair install [--dry-run] | uninstall    add or remove the hook and the CLAUDE.md rule
   rex-pair --version | --help
 
 PLAN is a .md file in ~/.claude/plans. RUN is an ID you make up: 8-64 characters from
 a-z, 0-9 and -. A new review reads the repo in REX_PAIR_REPO.
 
 Environment:
-  REX_PAIR=1          turns the gate on for a Claude session (rex-pair open sets it)
-  REX_PAIR_REPO       the repo a new review reads
-  REX_PAIR_REVIEWER   reviewer for a new review: $(available_reviewers) (default codex)
-  REX_PAIR_PLANS      plans folder (default ~/.claude/plans)
-  REX_PAIR_TIMEOUT    seconds per round before the reviewer is stopped (default 1200)
-  REX_PAIR_RUBRIC     your own plan-review instructions, replacing the built-in ones
-  REX_PAIR_CODEX_BIN  the codex command (default codex)
-  REX_PAIR_CLAUDE_BIN the claude command, for the claude reviewer (default claude)
+  REX_PAIR=1             turns the gate on for a Claude session (open sets it)
+  REX_PAIR_REPO          the repo a new review reads (open sets it)
+  REX_PAIR_REVIEWER      reviewer: $(available_reviewers) (default codex)
+  REX_PAIR_PLANS         plans folder (default ~/.claude/plans)
+  REX_PAIR_TIMEOUT       seconds per round before the reviewer is stopped (default 1200)
+  REX_PAIR_WAIT_TIMEOUT  seconds before wait gives up (default 1500)
+  REX_PAIR_RUBRIC        your own plan-review instructions, replacing the built-in ones
+  REX_PAIR_CODEX_BIN     the codex command (default codex)
+  REX_PAIR_CLAUDE_BIN    the claude command, for the claude reviewer (default claude)
   REX_PAIR_CLAUDE_MODEL  model for the claude reviewer (default: Claude Code's default)
 EOF
 }
@@ -127,6 +146,12 @@ cmd_review() {
   need_basics
   valid_run "$run"
   resolve_plan "${1:-}"
+  # From here, a failure is recorded for `wait` (see wait.sh).
+  case "$mode" in
+    start) begin_attempt "$run" round 1 ;;
+    diff) begin_attempt "$run" diff ;;
+    *) begin_attempt "$run" round ;;
+  esac
 
   if [ "$mode" = start ]; then
     local repo reviewer="${REX_PAIR_REVIEWER:-codex}"
@@ -249,12 +274,21 @@ main() {
       ;;
     check-hook) check_hook ;;
     install)
-      case "${1:-}" in
-        '') do_install 0 ;;
-        --dry-run) do_install 1 ;;
-        *) die "unknown option for install: $1" ;;
-      esac
+      local dry=0 migrate=0
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --dry-run) dry=1 ;;
+          --migrate-legacy-zsh) migrate=1 ;;
+          *) die "unknown option for install: $1" ;;
+        esac
+        shift
+      done
+      do_install "$dry" "$migrate"
       ;;
+    open) cmd_open "$@" ;;
+    wait) cmd_wait "$@" ;;
+    next) cmd_next "$@" ;;
+    doctor) cmd_doctor ;;
     uninstall) do_uninstall ;;
     -h | --help | help) usage ;;
     -V | --version | version) printf 'rex-pair %s\n' "$REX_PAIR_VERSION" ;;

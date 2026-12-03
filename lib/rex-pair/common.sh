@@ -4,6 +4,8 @@
 
 die() {
   printf 'rex-pair: %s\n' "$*" >&2
+  # While a review command is starting, tell `wait` why it failed (wait.sh).
+  if declare -F record_attempt_failure >/dev/null; then record_attempt_failure "$*"; fi
   exit 2
 }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }

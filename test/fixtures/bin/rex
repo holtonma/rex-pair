@@ -1,0 +1,18 @@
+#!/bin/bash
+# A stand-in for the rex CLI, for `rex-pair open`. Records each call's argv in MOCK_LOG
+# (one "--- rex" line, then one argument per line) and answers like the real one:
+#   MOCK_REX_NEW_OUT   what `rex new --json` prints (default: a session with one block)
+#   MOCK_REX_FAIL      a subcommand (new | split | do) that fails
+set -u
+if [ -n "${MOCK_LOG:-}" ]; then
+  {
+    printf -- '--- rex\n'
+    printf '%s\n' "$@"
+  } >>"$MOCK_LOG"
+fi
+[ "${MOCK_REX_FAIL:-}" = "${1:-}" ] && exit 1
+default='{"session_id":"session:s1","initial_windows":[{"block_ids":["block:review"]}]}'
+case "${1:-}" in
+  new) printf '%s\n' "${MOCK_REX_NEW_OUT-$default}" ;;
+esac
+exit 0

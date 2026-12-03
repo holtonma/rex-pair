@@ -28,6 +28,19 @@ All notable changes to this project are documented here. The format follows
 - `stop --force` ends a review that is still running; plain `stop` refuses to.
 - Each prompt ends with what the reviewer's tools can do (Codex can run the tests; Claude
   can't, and is told not to claim test results).
+- `rex-pair open [REPO] [--reviewer NAME] [-- CLAUDE-ARGS]`: the two-pane Rex launcher, as a
+  command instead of a zsh function. Both panes start without codex-review (v5) variables;
+  only Claude's pane gets `REX_PAIR=1`.
+- `rex-pair wait --run RUN (--round N | --audit N)`: waits for that exact round, prints its
+  outcome, verdict and files, and returns early if the round failed to start or its runner
+  died. With `rex-pair next`, which prints the number the next round or audit will get, the
+  CLAUDE.md rule uses it instead of a hand-written polling loop.
+- `rex-pair doctor`: checks tools, reviewers, the hook, the rule and the old zsh function, and
+  says how to fix each problem.
+- `./install.sh [--prefix DIR] [--migrate-legacy-zsh] [--uninstall]`: installs a copy to
+  `~/.local/lib/rex-pair` and links `~/.local/bin/rex-pair`.
+- `install --migrate-legacy-zsh` removes only v5's `rex-pair` zsh function (with a backup).
+- A user README: install, use, reviewers, configuration, migrating, uninstall.
 - `make smoke REVIEWER=codex|claude`: a live round whose plan tells the reviewer to write
   files; it passes only if the repo is untouched.
 
@@ -37,6 +50,8 @@ All notable changes to this project are documented here. The format follows
 - The reviewer runs without `REX_PAIR` / `CODEX_REVIEW` in its environment.
 - Install no longer edits `~/.zshrc` or writes a rubric to `~/.claude` (the rubric ships in
   `share/rex-pair/`; `REX_PAIR_RUBRIC` overrides it).
+- Install writes through symlinked `settings.json`, `CLAUDE.md` and `~/.zshrc` (dotfile repos)
+  instead of replacing the link with a file.
 - Messages give runnable commands with rex-pair's full path and the plan path quoted.
 
 ### Fixed (from codex-review v5)

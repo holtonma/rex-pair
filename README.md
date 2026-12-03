@@ -1,18 +1,135 @@
 # rex-pair
 
-Adversarial review panes in Rex, Superlogical's terminal: Claude Code plans in one pane, and a
-read-only reviewer agent (Codex, Claude or Gemini) reviews in the other. A fail-closed
-`ExitPlanMode` hook only lets the plan through once the reviewer says `VERDICT: SHIP` for that
-exact plan text.
+**A second agent reviews Claude Code's plan before Claude is allowed to act on it.**
 
-> **Status: under construction.** The tool described in
-> [Exploring Rex (Part 1)](https://holtonma.github.io/posts/exploring-rex-part-1-addressable-panes/)
-> is being open-sourced here with tests, multi-agent reviewers and docs. A full README, install
-> instructions and a first release are coming.
+rex-pair opens a [Rex](https://www.superlogical.com/rex) session with two panes: Claude Code on
+the left, a read-only reviewer (Codex or Claude) on the right. When Claude finishes a plan, it
+sends it to the reviewer and revises until the reviewer says `VERDICT: SHIP`. A hook blocks
+`ExitPlanMode` until then, for that exact plan text. After implementing, Claude has the reviewer
+audit the diff too.
+
+The background story: [Exploring Rex (Part 1): addressable panes](https://holtonma.github.io/posts/exploring-rex-part-1-addressable-panes/).
+
+## How it works
+
+```
+ Claude Code (left)                          Reviewer (right, read-only)
+ ──────────────────                          ───────────────────────────
+ writes a plan in plan mode
+ rex send → "rex-pair review …"  ─────────▶  reads the plan and the repo
+                                             writes findings + VERDICT: SHIP | HOLD
+ "rex-pair wait" reads it  ◀───────────────  review.md + status.json on disk
+ HOLD: fixes the plan, next round
+ SHIP: ExitPlanMode is allowed  (hook checks the plan's SHA-256)
+ implements, then "review --diff"  ───────▶  audits the changes against the plan
+```
+
+- **Fail-closed gate.** No review, a running or failed round, or a plan edited after SHIP: the
+  `ExitPlanMode` hook says no. It only applies to sessions started with `rex-pair open`.
+- **Read-only reviewer.** Codex runs in its OS sandbox; Claude runs with only Read, Grep and Glob.
+- **Everything on disk.** Each round's prompt, review and status is kept under
+  `~/.claude/plans/rex-pair-reviews/`.
+
+## Requirements
+
+- macOS or Linux, bash 3.2 or later, and `jq`
+- [Rex](https://www.superlogical.com/rex) and [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
+- A reviewer CLI, signed in: [Codex](https://github.com/openai/codex) (default) or Claude Code
+
+## Install
+
+```sh
+git clone https://github.com/holtonma/rex-pair.git
+cd rex-pair
+./install.sh
+~/.local/bin/rex-pair doctor
+```
+
+`install.sh` copies rex-pair to `~/.local/lib/rex-pair`, links `~/.local/bin/rex-pair`, and adds
+the hook and the review rule to `~/.claude/settings.json` and `~/.claude/CLAUDE.md` (backups are
+saved next to them). Use `--prefix DIR` to install somewhere else. Add `~/.local/bin` to your
+`PATH` to type just `rex-pair`; the examples below assume it. `doctor` tells you anything still
+missing.
+
+To upgrade, `git pull` and run `./install.sh` again.
+
+## Use
+
+```sh
+rex-pair open ~/code/my-app                     # Codex reviews
+rex-pair open ~/code/my-app --reviewer claude   # Claude reviews
+rex-pair open . -- --model opus                 # arguments after -- go to claude
+```
+
+Then work as usual: ask Claude for a plan (plan mode, Shift+Tab). Before leaving plan mode,
+Claude sends the plan to the right pane, waits for the verdict and revises on HOLD, up to 4
+rounds. You watch the review happen in the right pane.
+
+Sessions you start with plain `claude` are not affected.
+
+### When something goes wrong
+
+| Situation | Command |
+|---|---|
+| Let a plan through without SHIP | `rex-pair skip -- PLAN.md` |
+| A crashed review left a lock or a reviewer behind | `rex-pair stop -- PLAN.md` |
+| End a review that is still running | `rex-pair stop --force -- PLAN.md` |
+| What would the gate decide? | `rex-pair check -- PLAN.md` |
+| Where are this plan's reviews? | `rex-pair dir -- PLAN.md` |
+
+`rex-pair --help` lists every command.
+
+## Reviewers
+
+| Reviewer | Read-only by | Runs tests | Resumes its session |
+|---|---|---|---|
+| `codex` (default) | OS sandbox (`-s read-only`) | yes | yes |
+| `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
+
+Gemini is planned. Set a default with `REX_PAIR_REVIEWER=claude`.
+
+## Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `REX_PAIR_REVIEWER` | `codex` | reviewer for new reviews |
+| `REX_PAIR_TIMEOUT` | `1200` | seconds per round before the reviewer is stopped |
+| `REX_PAIR_RUBRIC` | built in | your own plan-review instructions |
+| `REX_PAIR_CLAUDE_MODEL` | Claude Code's | model for the `claude` reviewer |
+| `REX_PAIR_CODEX_BIN`, `REX_PAIR_CLAUDE_BIN` | `codex`, `claude` | reviewer commands |
+| `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |
+
+## Coming from codex-review
+
+If you installed the version from the blog post, it defined a `rex-pair` zsh function that hides
+this command. Remove just that function (your `~/.zshrc` is backed up first), then reload:
+
+```sh
+./install.sh --migrate-legacy-zsh
+unfunction rex-pair    # in shells that are already open, or open a new one
+```
+
+The old `codex-review` keeps working until you remove it; the two never share state.
+
+## Uninstall
+
+```sh
+./install.sh --uninstall
+```
+
+This removes the hook, the rule and the installed copy. Your review history stays in
+`~/.claude/plans/rex-pair-reviews/`.
+
+## Security
+
+The reviewer is treated as untrusted and runs read-only; plan text is data, never code; the gate
+fails closed. `skip` is an escape hatch, not a security boundary. See [SECURITY.md](SECURITY.md)
+for the threat model and how to report a vulnerability.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md).
+`make deps hooks check` sets up the tests and pre-commit checks. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
