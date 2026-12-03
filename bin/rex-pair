@@ -113,6 +113,9 @@ Environment:
   REX_PAIR_CODEX_BIN     the codex command (default codex)
   REX_PAIR_CLAUDE_BIN    the claude command, for the claude reviewer (default claude)
   REX_PAIR_CLAUDE_MODEL  model for the claude reviewer (default: Claude Code's default)
+  REX_PAIR_GEMINI_BIN    the gemini command, for the gemini reviewer (default gemini)
+  REX_PAIR_GEMINI_MODEL  model for the gemini reviewer (default: Gemini CLI's default)
+  REX_PAIR_ALLOW_UNSANDBOXED=1  allow the experimental gemini reviewer (needs GEMINI_API_KEY)
 EOF
 }
 

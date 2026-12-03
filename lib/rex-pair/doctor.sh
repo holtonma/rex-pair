@@ -41,7 +41,7 @@ cmd_doctor() {
       doc_warn "reviewer $name: ${msg#rex-pair: }"
     fi
   done
-  [ "$usable" = 1 ] || doc_fail "no reviewer CLI works; install Codex or Claude Code"
+  [ "$usable" = 1 ] || doc_fail "no reviewer CLI works; install Codex or Claude Code (or set up Gemini CLI)"
   name="${REX_PAIR_REVIEWER:-codex}"
   if ! (load_reviewer "$name" && reviewer_check) >/dev/null 2>&1; then
     doc_warn "the default reviewer ($name) doesn't work; use rex-pair open --reviewer NAME, or set REX_PAIR_REVIEWER"
