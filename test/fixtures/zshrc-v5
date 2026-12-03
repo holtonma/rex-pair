@@ -1,0 +1,24 @@
+# my zshrc
+export EDITOR=vim
+
+# >>> codex-review >>>
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
+# rex-pair [REPO]: a Rex session with Claude on the left and a Codex review pane on the right.
+rex-pair() {
+  emulate -L zsh
+  local repo out sid rb
+  repo="$(cd "${1:-$PWD}" && pwd -P)" || return
+  command -v jq >/dev/null || { print -u2 "rex-pair: jq is needed"; return 1; }
+  out="$(rex new "${repo:t}" -c "$repo" --window review --interactive --json -- env CODEX_REVIEW_REPO="$repo" zsh -i)" || return
+  sid="$(jq -r '.session_id // empty' <<<"$out")"
+  rb="$(jq -r '.initial_windows[0].block_ids[0] // empty' <<<"$out")"
+  [[ -n $sid && -n $rb ]] || { print -u2 "rex-pair: unexpected output from rex new: $out"; return 1; }
+  rex split -s "$sid" -b "$rb" --split=left --ratio 50 -c "$repo" --interactive --label claude -- \
+    env CODEX_REVIEW=1 CODEX_REVIEW_SESSION="$sid" CODEX_REVIEW_PANE="$rb" CODEX_REVIEW_REPO="$repo" claude >/dev/null || return
+  print "Rex session ${repo:t}: Claude on the left, the Codex review pane on the right."
+  rex do session.select session_id="$sid" >/dev/null 2>&1 ||
+    print "Switch to it in the Rex app's session list (or turn on Remote Control in Rex Settings > General so rex-pair can switch for you)."
+}
+# <<< codex-review <<<
+
+alias ll="ls -l"

@@ -11,11 +11,30 @@ HOOK_NAME=rex-pair-gate
 MD_START='<!-- >>> rex-pair >>> -->'
 MD_END='<!-- <<< rex-pair <<< -->'
 
+# The codex-review (v5) block in ~/.zshrc, which defined a `rex-pair` zsh function.
+LEGACY_ZSH_START='# >>> codex-review >>>'
+LEGACY_ZSH_END='# <<< codex-review <<<'
+
 install_paths() {
   CLAUDE_DIR="$HOME/.claude"
   HOOK="$CLAUDE_DIR/hooks/$HOOK_NAME.sh"
   SETTINGS="$CLAUDE_DIR/settings.json"
   CLAUDE_MD="$CLAUDE_DIR/CLAUDE.md"
+  ZSHRC="${ZDOTDIR:-$HOME}/.zshrc"
+}
+
+# The file a path finally names, so writing it keeps a symlinked dotfile a symlink. Sets
+# REAL_FILE (not printed: die must end the whole install, not a subshell).
+REAL_FILE=""
+real_file() {
+  local p="$1" t i=0
+  while [ -L "$p" ]; do
+    i=$((i + 1))
+    [ "$i" -le 40 ] || die "too many symlinks (a loop?) at $1; nothing was changed."
+    t="$(readlink "$p")"
+    case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
+  done
+  REAL_FILE="$p"
 }
 
 # Print file $1 without the marked block ($2 .. $3).
@@ -46,6 +65,18 @@ settings_with_hook() {
     "$1"
 }
 
+# ~/.zshrc without the old rex-pair() function (and its comment) inside the codex-review
+# block. Everything else, including the rest of that block, stays as it is.
+zshrc_without_legacy_fn() {
+  awk -v s="$LEGACY_ZSH_START" -v e="$LEGACY_ZSH_END" '
+    $0 == s { inb = 1 } $0 == e { inb = 0 }
+    inb && infn { if ($0 == "}") infn = 0; next }
+    inb && /^rex-pair\(\) \{$/ { infn = 1; next }
+    inb && /^# rex-pair \[REPO\]/ { next }
+    { print }' "$1"
+}
+has_legacy_zsh_fn() { [ -f "$1" ] && ! cmp -s "$1" <(zshrc_without_legacy_fn "$1"); }
+
 settings_has_hook() {
   jq -e --arg name "$HOOK_NAME" \
     '[.hooks.PreToolUse[]?.hooks[]?.command // "" | select(contains($name))] | length > 0' "$1" >/dev/null 2>&1
@@ -72,12 +103,19 @@ stage() {
   STAGED+=("$f")
 }
 
+# Resolve every staged target, so a bad one stops before anything is written.
+check_targets() {
+  local f
+  for f in ${STAGED[@]+"${STAGED[@]}"}; do real_file "$f"; done
+}
+
 apply_staged() { # dry-run?
   local f s
   if [ "${#STAGED[@]}" -eq 0 ]; then
     printf 'rex-pair: nothing to change.\n'
     return 0
   fi
+  check_targets
   for f in "${STAGED[@]}"; do
     s="$STAGE_DIR/$(printf '%s' "$f" | sha_stdin)"
     if [ "$1" = 1 ]; then
@@ -88,7 +126,8 @@ apply_staged() { # dry-run?
       fi
     else
       mkdir -p "$(dirname "$f")"
-      publish "$f" <"$s"
+      real_file "$f"
+      publish "$REAL_FILE" <"$s"
       printf 'rex-pair: updated %s\n' "$f"
     fi
   done
@@ -99,8 +138,8 @@ with_stage_dir() {
   trap 'rm -rf "$STAGE_DIR"' EXIT
 }
 
-do_install() { # dry-run?
-  local dry="${1:-0}"
+do_install() { # dry-run? migrate-legacy-zsh?
+  local dry="${1:-0}" migrate="${2:-0}" legacy=0
   need_basics
   install_paths
   if [ -f "$SETTINGS" ]; then
@@ -124,7 +163,15 @@ do_install() { # dry-run?
     settings_with_hook "$STAGE_DIR/empty.json" >"$STAGE_DIR/settings.json"
   fi
   stage "$SETTINGS" "$STAGE_DIR/settings.json"
+  if has_legacy_zsh_fn "$ZSHRC"; then
+    legacy=1
+    if [ "$migrate" = 1 ]; then
+      zshrc_without_legacy_fn "$ZSHRC" >"$STAGE_DIR/zshrc"
+      stage "$ZSHRC" "$STAGE_DIR/zshrc"
+    fi
+  fi
 
+  check_targets
   # Back up the user's settings as they were before rex-pair: only while our hook isn't in
   # them yet, so reinstalling never overwrites that copy with an already-installed one.
   if [ "$dry" != 1 ] && [ -f "$SETTINGS" ] && ! settings_has_hook "$SETTINGS"; then
@@ -138,6 +185,9 @@ do_install() { # dry-run?
   if [ "$dry" != 1 ] && [ -f "$CLAUDE_MD" ] && ! grep -qxF "$MD_START" "$CLAUDE_MD"; then
     cp -p "$CLAUDE_MD" "$CLAUDE_MD.bak-rex-pair"
   fi
+  if [ "$dry" != 1 ] && [ "$legacy" = 1 ] && [ "$migrate" = 1 ]; then
+    cp -p "$ZSHRC" "$ZSHRC.bak-rex-pair"
+  fi
   apply_staged "$dry"
   [ "$dry" = 1 ] && {
     printf 'rex-pair: dry run; nothing was written.\n'
@@ -145,6 +195,14 @@ do_install() { # dry-run?
   }
   chmod +x "$HOOK"
   printf 'rex-pair installed. The gate is on only in Claude sessions started with REX_PAIR=1.\n'
+  if [ "$legacy" = 1 ] && [ "$migrate" = 1 ]; then
+    printf 'Removed the old rex-pair function from %s (backup: %s.bak-rex-pair).\n' "$ZSHRC" "$ZSHRC"
+    printf 'zsh shells that are already open still have it: run "unfunction rex-pair" there, or open a new shell.\n'
+  elif [ "$legacy" = 1 ]; then
+    printf 'Note: %s defines the old codex-review rex-pair function, which hides this command in zsh.\n' "$ZSHRC"
+    printf 'Remove just that function with: %s install --migrate-legacy-zsh\n' "$(sh_quote "$REX_PAIR_SELF")"
+  fi
+  printf 'Check everything with: %s doctor\n' "$(sh_quote "$REX_PAIR_SELF")"
 }
 
 do_uninstall() {

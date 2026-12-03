@@ -140,6 +140,9 @@ run_round() { # RUN [round|diff] [BASE-REF]
   trap on_exit EXIT
   trap on_signal INT TERM HUP
   write_status running "" ""
+  # The round exists now: from here a failure shows in its status, not as a failed start.
+  # shellcheck disable=SC2034 # read by die (wait.sh)
+  ATTEMPT_FILE=""
 
   [ "$KIND" = diff ] && write_patch
   build_prompt

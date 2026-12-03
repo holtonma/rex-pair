@@ -194,6 +194,7 @@ JSON
   cr_uninstall
   assert_success
   assert [ ! -e "$SETTINGS" ]
+  assert [ ! -e "$SETTINGS.rex-pair-created" ]
 }
 
 @test "uninstall keeps a settings.json that install created if the user added to it" {
@@ -202,4 +203,117 @@ JSON
   jq '.model = "opus"' "$SETTINGS" >"$SETTINGS.new" && mv "$SETTINGS.new" "$SETTINGS"
   cr_uninstall
   assert_equal "$(jq -c . "$SETTINGS")" '{"model":"opus"}'
+}
+
+# ---- Migrating from the codex-review (v5) zsh launcher ------------------------------------
+
+v5_zshrc() { cp "$REPO_ROOT/test/fixtures/zshrc-v5" "$HOME/.zshrc"; }
+
+@test "install without --migrate-legacy-zsh leaves ~/.zshrc alone and says how to migrate" {
+  v5_zshrc
+  cr_install
+  assert_success
+  assert_output --partial 'install --migrate-legacy-zsh'
+  run diff "$REPO_ROOT/test/fixtures/zshrc-v5" "$HOME/.zshrc"
+  assert_success
+}
+
+@test "install --migrate-legacy-zsh removes only the old rex-pair function, with a backup" {
+  v5_zshrc
+  cr_install --migrate-legacy-zsh
+  assert_success
+  assert_output --partial 'unfunction rex-pair'
+  run diff "$REPO_ROOT/test/fixtures/zshrc-v5" "$HOME/.zshrc.bak-rex-pair"
+  assert_success
+  run grep -c 'rex-pair()' "$HOME/.zshrc"
+  assert_output 0
+  # Everything else stays: the user's lines, the block markers and its PATH line.
+  # shellcheck disable=SC2016 # a literal $HOME in the file
+  run grep -c -e '^# my zshrc$' -e '^alias ll=' -e '^# >>> codex-review >>>$' -e '^# <<< codex-review <<<$' -e 'export PATH="$HOME/.local/bin' "$HOME/.zshrc"
+  assert_output 5
+  run grep -c -e '^  emulate -L zsh$' -e '^}$' "$HOME/.zshrc"
+  assert_output 0
+  # Running it again changes nothing.
+  cp "$HOME/.zshrc" "$BATS_TEST_TMPDIR/z1"
+  cr_install --migrate-legacy-zsh
+  assert_success
+  run diff "$BATS_TEST_TMPDIR/z1" "$HOME/.zshrc"
+  assert_success
+}
+
+@test "install --migrate-legacy-zsh --dry-run shows the change and writes nothing" {
+  v5_zshrc
+  cr_install --dry-run --migrate-legacy-zsh
+  assert_success
+  assert_output --partial '-rex-pair() {'
+  run diff "$REPO_ROOT/test/fixtures/zshrc-v5" "$HOME/.zshrc"
+  assert_success
+  assert [ ! -e "$HOME/.zshrc.bak-rex-pair" ]
+}
+
+@test "after migrating, zsh finds the rex-pair command: in new shells, and after unfunction in old ones" {
+  command -v zsh >/dev/null || skip "no zsh"
+  v5_zshrc
+  bin="$BATS_TEST_TMPDIR/pathbin"
+  mkdir -p "$bin"
+  ln -s "$CR" "$bin/rex-pair"
+  # A shell that loaded the old function before the migration keeps it until unfunction.
+  # shellcheck disable=SC2016 # expanded by that zsh
+  run env ZDOTDIR="$HOME" PATH="$bin:$PATH" CR="$CR" zsh -ic '
+    "$CR" install --migrate-legacy-zsh >/dev/null || exit 9
+    whence -w rex-pair
+    unfunction rex-pair
+    whence -w rex-pair' </dev/null
+  assert_success
+  assert_line --index 0 'rex-pair: function'
+  assert_line --index 1 'rex-pair: command'
+  run env ZDOTDIR="$HOME" PATH="$bin:$PATH" zsh -ic 'whence -w rex-pair' </dev/null
+  assert_output 'rex-pair: command'
+}
+
+@test "install writes through a symlinked CLAUDE.md, settings.json or ~/.zshrc (dotfile repos)" {
+  dots="$BATS_TEST_TMPDIR/dotfiles"
+  mkdir -p "$dots"
+  printf '{"model":"opus"}\n' >"$dots/settings.json"
+  printf '# mine\n' >"$dots/CLAUDE.md"
+  cp "$REPO_ROOT/test/fixtures/zshrc-v5" "$dots/zshrc"
+  ln -s "$dots/settings.json" "$SETTINGS"
+  ln -s "$dots/CLAUDE.md" "$CLAUDE_MD"
+  ln -s "$dots/zshrc" "$HOME/.zshrc"
+  cr_install --migrate-legacy-zsh
+  assert_success
+  assert [ -L "$SETTINGS" ]
+  assert [ -L "$CLAUDE_MD" ]
+  assert [ -L "$HOME/.zshrc" ]
+  run gate_entries
+  assert_output 1
+  run grep -c '^## rex-pair plan review' "$dots/CLAUDE.md"
+  assert_output 1
+  run grep -c 'rex-pair()' "$dots/zshrc"
+  assert_output 0
+}
+
+@test "the installed rule waits with rex-pair wait, by the full path" {
+  cr_install
+  run grep -c "^2\. Wait with \`'$CR' wait --run RUN --round N" "$CLAUDE_MD"
+  assert_output 1
+}
+
+@test "install stops on a symlink loop instead of hanging" {
+  ln -s "$HOME/.claude/CLAUDE.md" "$CLAUDE_MD.loop"
+  rm -f "$CLAUDE_MD"
+  ln -s "$CLAUDE_MD.loop" "$CLAUDE_MD"
+  cr_install
+  assert_failure
+  assert_output --partial 'too many symlinks'
+  assert [ ! -e "$HOME/.claude/hooks/rex-pair-gate.sh" ] # nothing was written
+  assert [ ! -e "$SETTINGS" ]
+}
+
+@test "the installed rule gets each round's number from rex-pair next" {
+  cr_install
+  run grep -c "'$CR' next --run RUN --round" "$CLAUDE_MD"
+  assert_output 1
+  run grep -c 'next --run RUN --audit' "$CLAUDE_MD"
+  assert_output 1
 }
