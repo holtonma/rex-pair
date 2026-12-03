@@ -177,6 +177,8 @@ cmd_review() {
         base: (if $base == "" then null else $base end), session: null}' |
       publish "$PLANDIR/runs/$run/run.json"
     printf '%s\n' "$run" | publish "$PLANDIR/current"
+    # A skip from before any review ends once a review exists, even if its state is lost later.
+    rm -f "$PLANDIR"/skip-*
     printf 'rex-pair: review %s of %s (reviewer: %s)\n  files: %s\n' "$run" "$REAL" "$reviewer" "$PLANDIR/runs/$run"
     run_round "$run" round
     return

@@ -156,6 +156,17 @@ hook_json() { jq -n --arg p "$1" '{tool_name: "ExitPlanMode", tool_input: {planF
   assert_output --partial 'VERDICT: HOLD'
 }
 
+@test "review --start removes a skip from before any review, so lost state can't revive it" {
+  cr_skip
+  assert [ -f "$(plan_dir)/skip-$(plan_sha)" ]
+  cr_start r-revive
+  assert_success
+  assert [ ! -e "$(plan_dir)/skip-$(plan_sha)" ]
+  rm -rf "$(plan_dir)/runs" "$(plan_dir)/current" # state lost by hand
+  cr_check
+  assert_equal "$status" 2
+}
+
 # ---- The hook entry point --------------------------------------------------------------
 
 @test "check-hook reads the plan path from the hook JSON" {

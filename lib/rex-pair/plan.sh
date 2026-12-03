@@ -10,6 +10,7 @@
 #                        review.md, status.json, launched, go, timedout
 #   runs/RUN/diff-N.*    the same for audits of the implemented changes, plus diff-N.patch
 #   runs/RUN/skip-<sha>  written by `skip`
+#   skip-<sha>           written by `skip` while no review exists; removed by review --start
 
 REVIEWS_DIRNAME=rex-pair-reviews
 LEGACY_REVIEWS_DIRNAME=reviews # codex-review v5, which can be installed alongside
