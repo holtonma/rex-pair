@@ -3,7 +3,7 @@
 **A second agent reviews Claude Code's plan before Claude is allowed to act on it.**
 
 rex-pair opens a [Rex](https://www.superlogical.com/rex) session with two panes: Claude Code on
-the left, a read-only reviewer (Codex or Claude) on the right. When Claude finishes a plan, it
+the left, a read-only reviewer (Codex or Claude; Gemini is experimental) on the right. When Claude finishes a plan, it
 sends it to the reviewer and revises until the reviewer says `VERDICT: SHIP`. A hook blocks
 `ExitPlanMode` until then, for that exact plan text. After implementing, Claude has the reviewer
 audit the diff too.
@@ -35,6 +35,7 @@ The background story: [Exploring Rex (Part 1): addressable panes](https://holton
 - macOS or Linux, bash 3.2 or later, and `jq`
 - [Rex](https://www.superlogical.com/rex) and [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 - A reviewer CLI, signed in: [Codex](https://github.com/openai/codex) (default) or Claude Code
+  ([Gemini CLI](https://github.com/google-gemini/gemini-cli) 0.72+ is experimental)
 
 ## Install
 
@@ -85,8 +86,15 @@ Sessions you start with plain `claude` are not affected.
 |---|---|---|---|
 | `codex` (default) | OS sandbox (`-s read-only`) | yes | yes |
 | `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
+| `gemini` (experimental) | Gemini CLI policy: an admin policy that allows only file-reading tools; a clean Gemini home; the repo untrusted | no | yes |
 
-Gemini is planned. Set a default with `REX_PAIR_REVIEWER=claude`.
+Set a default with `REX_PAIR_REVIEWER=claude`.
+
+`gemini` is **experimental**: its read-only setup was checked against the Gemini CLI 0.72
+source, not yet in a live run, so rex-pair refuses it unless `REX_PAIR_ALLOW_UNSANDBOXED=1`.
+It needs `GEMINI_API_KEY` (or Vertex AI: `GOOGLE_GENAI_USE_VERTEXAI=true` plus
+`GOOGLE_API_KEY`, or `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`). Google sign-in no
+longer works for Gemini CLI, and the reviewer doesn't use your `~/.gemini` login or settings.
 
 ## Configuration
 
@@ -96,7 +104,9 @@ Gemini is planned. Set a default with `REX_PAIR_REVIEWER=claude`.
 | `REX_PAIR_TIMEOUT` | `1200` | seconds per round before the reviewer is stopped |
 | `REX_PAIR_RUBRIC` | built in | your own plan-review instructions |
 | `REX_PAIR_CLAUDE_MODEL` | Claude Code's | model for the `claude` reviewer |
-| `REX_PAIR_CODEX_BIN`, `REX_PAIR_CLAUDE_BIN` | `codex`, `claude` | reviewer commands |
+| `REX_PAIR_GEMINI_MODEL` | Gemini CLI's | model for the `gemini` reviewer |
+| `REX_PAIR_CODEX_BIN`, `REX_PAIR_CLAUDE_BIN`, `REX_PAIR_GEMINI_BIN` | `codex`, `claude`, `gemini` | reviewer commands |
+| `REX_PAIR_ALLOW_UNSANDBOXED` | unset | `1` allows the experimental `gemini` reviewer |
 | `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |
 
 ## Coming from codex-review

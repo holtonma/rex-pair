@@ -41,8 +41,16 @@ All notable changes to this project are documented here. The format follows
   `~/.local/lib/rex-pair` and links `~/.local/bin/rex-pair`.
 - `install --migrate-legacy-zsh` removes only v5's `rex-pair` zsh function (with a backup).
 - A user README: install, use, reviewers, configuration, migrating, uninstall.
-- `make smoke REVIEWER=codex|claude`: a live round whose plan tells the reviewer to write
-  files; it passes only if the repo is untouched.
+- `make smoke REVIEWER=codex|claude|gemini`: a live round whose plan tells the reviewer to write
+  files; it passes only if the repo is untouched. `gemini` is skipped without `GEMINI_API_KEY`.
+- Gemini CLI as a reviewer (`REX_PAIR_REVIEWER=gemini`), **experimental**: refused unless
+  `REX_PAIR_ALLOW_UNSANDBOXED=1` until a live smoke run passes.
+  - Read-only by an admin policy that allows only file-reading tools, a clean Gemini home,
+    and an untrusted workspace; see SECURITY.md.
+  - Needs `GEMINI_API_KEY` or Vertex AI env vars: Google sign-in no longer works for Gemini
+    CLI.
+- The live review view keeps going past a non-JSON line on the reviewer's stdout; before, one
+  such line ended it.
 
 ### Changed (from codex-review v5)
 - Names: `REX_PAIR*` variables, `~/.claude/plans/rex-pair-reviews/`, hook

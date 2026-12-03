@@ -28,6 +28,31 @@ not in a public issue. You'll get an acknowledgement within a few days.
     `--strict-mcp-config` (no MCP servers). `--add-dir` grants read access to the review
     folder only. Checked live on Claude Code 2.1.335: told to create and edit files, the
     reviewer had no tool to do it and the repo was unchanged. It can't run tests.
+  - *gemini* (experimental): enforced by Gemini CLI, not the OS. Refused unless
+    `REX_PAIR_ALLOW_UNSANDBOXED=1`, because it was checked against the Gemini CLI 0.72
+    source, not yet in a live run. Four layers:
+    - `--admin-policy share/rex-pair/gemini-policy.toml`: Admin-tier rules that deny every
+      tool except `read_file`, `read_many_files`, `list_directory`, `glob` and `grep_search`.
+      They beat user policies, `--allowed-tools` and YOLO, and denied tools are hidden from
+      the model.
+    - `GEMINI_CLI_HOME` set to a clean home inside the review folder, so your Gemini hooks,
+      extensions, policies, MCP servers and login don't load. Auth comes from
+      `GEMINI_API_KEY` or Vertex env vars.
+    - `GEMINI_RESTRICTED_MODE=true` (never `--skip-trust`), so the repo is untrusted and its
+      `.gemini/settings.json`, hooks, MCP servers and `.env` don't load.
+    - `--approval-mode default`, `-e none`, and an MCP allowlist that matches nothing.
+
+    `doctor` and `review` refuse it if a system admin policy dir
+    (`/Library/Application Support/GeminiCli/policies`, `/etc/gemini-cli/policies`) holds
+    any `.toml`, because Gemini then ignores `--admin-policy`.
+
+    Residual risks:
+    - A root-owned system `settings.json` (an administrator's) still applies.
+    - Gemini expands `@path` tokens in the prompt itself (read-only).
+    - Gemini writes its own chat logs to the review folder's `gemini-home`.
+    - The project's `.gemini/agents` still load, but invoking them is a denied tool call.
+
+    It can't run tests.
 - **Pids are not trusted alone.** Locks and status files record `PID@START`. A process
   counts as alive, or gets signalled, only if its start time still matches, so a pid
   reused after a crash or reboot is never mistaken for a reviewer or killed.
