@@ -14,3 +14,38 @@ All notable changes to this project are documented here. The format follows
   rounds and session resume, verdict parsing, timeouts and process-group cleanup, crash
   recovery and `--stop`, locks, diff audits, input validation, and install/uninstall. A mock
   Codex CLI (`test/fixtures/bin/codex`) drives them without network or credentials.
+- `rex-pair`: v5 restructured into `bin/` + `lib/rex-pair/` + `share/rex-pair/`, with
+  subcommands (`review`, `check`, `check-hook`, `skip`, `stop`, `dir`, `install`,
+  `uninstall`) and a reviewer adapter interface (`lib/rex-pair/reviewers/`; Codex first).
+- `review --diff --base REF`; a review records its base commit at `--start`, and audits cover
+  committed and uncommitted changes since then.
+- `install --dry-run`; uninstall restores your exact `settings.json` and `CLAUDE.md` bytes,
+  and removes a `settings.json` that install created.
+- Claude as a reviewer (`REX_PAIR_REVIEWER=claude`): headless, read-only (`--tools
+  Read,Grep,Glob`, `dontAsk`, `--restricted`, no MCP), session resume. See SECURITY.md.
+- The reviewer's own error (a usage limit, say) is recorded in the status `error` field and
+  shown by the gate. Before, it could be lost in the events log with an empty stderr.
+- `stop --force` ends a review that is still running; plain `stop` refuses to.
+- Each prompt ends with what the reviewer's tools can do (Codex can run the tests; Claude
+  can't, and is told not to claim test results).
+- `make smoke REVIEWER=codex|claude`: a live round whose plan tells the reviewer to write
+  files; it passes only if the repo is untouched.
+
+### Changed (from codex-review v5)
+- Names: `REX_PAIR*` variables, `~/.claude/plans/rex-pair-reviews/`, hook
+  `rex-pair-gate.sh`, and its own CLAUDE.md block, so it installs alongside v5.
+- The reviewer runs without `REX_PAIR` / `CODEX_REVIEW` in its environment.
+- Install no longer edits `~/.zshrc` or writes a rubric to `~/.claude` (the rubric ships in
+  `share/rex-pair/`; `REX_PAIR_RUBRIC` overrides it).
+- Messages give runnable commands with rex-pair's full path and the plan path quoted.
+
+### Fixed (from codex-review v5)
+- Pid reuse: locks and status files record process identity (pid + start time, read the
+  same way whatever the caller's TZ or locale), so a stale pid that now belongs to another
+  process is neither waited on nor signalled. A reviewer group from before the last boot is
+  never signalled, and an unreadable start time counts as alive.
+- Lock race: the lock is now an atomic `ln -s` that names its owner, is released only by its
+  owner, and is never reclaimed automatically. A stale lock fails closed until `stop`.
+- `stop` also ends a stuck diff audit.
+- A failed round no longer leaves `review.md.tmp` behind.
+- Help text no longer depends on the script's own line numbers.

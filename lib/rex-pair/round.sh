@@ -1,0 +1,253 @@
+# shellcheck shell=bash disable=SC2153,SC2154
+# Sourced by bin/rex-pair, which sets the globals used here (PLANS_ROOT, SHARE_DIR, ...).
+# One review round (kind "round") or implementation audit (kind "diff").
+#
+# The reviewer is started through a tiny launcher that is its own process group: it
+# records its group ID, then waits for a "go" file before exec'ing the reviewer, and gives
+# up if this runner dies first. So a reviewer never runs without its group ID on disk, and
+# `stop`, the timeout and crash recovery can always end the whole group.
+
+RD="" PRE="" N="" KIND="" STATUS_FINAL="" PGID="" PGID_START="" VIEW_PID="" WATCH_PID=""
+STARTED="" HEAD="" DIRTY="" PLAN_SHA="" REPO="" BASE="" BASE_COMMIT="" REVIEWER_ERROR=""
+
+git_head() { git -C "$1" rev-parse HEAD 2>/dev/null || printf 'none'; }
+git_dirty() {
+  if git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
+    [ -n "$(git -C "$1" status --porcelain 2>/dev/null | head -n 1)" ] && printf true || printf false
+  else
+    printf null
+  fi
+}
+
+write_status() { # outcome verdict exit_code
+  local review_sha=null
+  [ -f "$PRE.review.md" ] && review_sha="\"$(sha_file "$PRE.review.md")\""
+  jq -n \
+    --argjson round "$N" --arg kind "$KIND" --arg outcome "$1" --arg verdict "$2" --arg code "$3" \
+    --arg runner "$$" --arg runner_id "$(my_id)" --arg pgid "$PGID" --arg pgid_start "$PGID_START" \
+    --arg started "$STARTED" --arg finished "$(now)" \
+    --arg repo "$REPO" --arg head "$HEAD" --argjson dirty "$DIRTY" \
+    --arg base "$BASE" --arg base_commit "$BASE_COMMIT" \
+    --arg plan_sha "$PLAN_SHA" --argjson review_sha "$review_sha" \
+    --arg reviewer "$REVIEWER_NAME" \
+    --arg session "$(jq -r '.session // ""' "$RD/run.json")" \
+    --arg stderr "$(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" \
+    --arg error "$REVIEWER_ERROR" \
+    '{round: $round, kind: $kind, outcome: $outcome,
+      verdict: (if $verdict == "" then null else $verdict end),
+      exit_code: (if $code == "" then null else ($code | tonumber) end),
+      runner_pid: ($runner | tonumber), runner_id: $runner_id,
+      pgid: (if $pgid == "" then null else ($pgid | tonumber) end),
+      pgid_start: (if $pgid_start == "" then null else $pgid_start end),
+      started_at: $started, finished_at: (if $outcome == "running" then null else $finished end),
+      repo: $repo, head: $head, dirty: $dirty,
+      base: (if $base == "" then null else $base end),
+      base_commit: (if $base_commit == "" then null else $base_commit end),
+      plan_sha: $plan_sha, review_sha: $review_sha, reviewer: $reviewer,
+      session: (if $session == "" then null else $session end),
+      error: (if $error == "" then null else $error end), stderr_tail: $stderr}' |
+    publish "$PRE.status.json"
+}
+
+on_exit() {
+  end_helper "$WATCH_PID"
+  end_helper "$VIEW_PID"
+  if [ -n "$PRE" ] && [ -z "$STATUS_FINAL" ]; then
+    stop_group "$PGID" "$PGID_START"
+    rm -f "$PRE.review.md.tmp"
+    write_status failed "" "" 2>/dev/null
+  fi
+  drop_lock
+}
+on_signal() { exit 130; }
+
+# The last non-empty line, without CR or trailing blanks, decides the verdict.
+parse_verdict() {
+  case "$(awk 'NF { l = $0 } END { print l }' "$1" | tr -d '\r' | sed 's/[[:space:]]*$//')" in
+    "VERDICT: SHIP") printf SHIP ;;
+    "VERDICT: HOLD") printf HOLD ;;
+  esac
+}
+
+build_prompt() { # writes $PRE.prompt.txt
+  local k=1 rubric
+  if [ "$KIND" = diff ]; then
+    {
+      cat "$SHARE_DIR/rubric-diff.md"
+      printf '\n---\n'
+      printf -- '- The approved plan (frozen copy): %s\n' "$PRE.plan.md"
+      printf -- '- The changes: %s\n' "$PRE.patch"
+      printf '  (git diff from base %s (%s) to the working tree, committed and uncommitted,\n' "$BASE" "$BASE_COMMIT"
+      printf '  plus a list of new untracked files to read in the repo)\n'
+      printf -- '- Repository: %s (HEAD %s)\n' "$REPO" "$HEAD"
+      if [ "$N" -gt 1 ]; then
+        printf 'Your earlier audits:\n'
+        while [ "$k" -lt "$N" ]; do
+          [ -f "$RD/diff-$k.review.md" ] && printf '  %s\n' "$RD/diff-$k.review.md"
+          k=$((k + 1))
+        done
+      fi
+      printf '\nYour tools: %s\n' "$(reviewer_prompt_note)"
+    } >"$PRE.prompt.txt"
+    return 0
+  fi
+  rubric="${REX_PAIR_RUBRIC:-$SHARE_DIR/rubric-plan.md}"
+  [ -f "$rubric" ] || die "no review rubric at $rubric"
+  {
+    cat "$rubric"
+    printf '\n\n---\nRound %s. The plan to review is this frozen copy (read it, do not edit anything): %s\n' "$N" "$PRE.plan.md"
+    printf 'Repository: %s (HEAD %s)\n' "$REPO" "$HEAD"
+    if [ "$N" -gt 1 ]; then
+      printf 'Your earlier reviews in this session:\n'
+      while [ "$k" -lt "$N" ]; do
+        [ -f "$RD/round-$k.review.md" ] && printf '  %s\n' "$RD/round-$k.review.md"
+        k=$((k + 1))
+      done
+    fi
+    printf '\nYour tools: %s\n' "$(reviewer_prompt_note)"
+  } >"$PRE.prompt.txt"
+}
+
+# The changes to audit: everything from the base commit to the working tree.
+write_patch() {
+  {
+    git -C "$REPO" diff "$BASE_COMMIT" 2>/dev/null
+    git -C "$REPO" ls-files --others --exclude-standard 2>/dev/null |
+      sed 's/^/new file (untracked, read it in the repo): /'
+  } >"$PRE.patch"
+}
+
+run_round() { # RUN [round|diff] [BASE-REF]
+  KIND="${2:-round}"
+  RD="$PLANDIR/runs/$1"
+  REPO="$(jq -r '.repo' "$RD/run.json")"
+  [ -d "$REPO" ] || die "the review's repo is gone: $REPO"
+  if [ "$KIND" = diff ]; then
+    BASE="${3:-$(jq -r '.base // empty' "$RD/run.json")}"
+    [ -n "$BASE" ] || die "no base commit to audit from; pass --base REF."
+    BASE_COMMIT="$(git -C "$REPO" rev-parse --verify --quiet "$BASE^{commit}")" ||
+      die "--base $BASE is not a commit in $REPO."
+  fi
+  local n=1
+  while [ -e "$RD/$KIND-$n.status.json" ]; do n=$((n + 1)); done
+  N="$n"
+  PRE="$RD/$KIND-$N"
+  STARTED="$(now)"
+  HEAD="$(git_head "$REPO")"
+  DIRTY="$(git_dirty "$REPO")"
+  cp "$REAL" "$PRE.plan.md" || die "cannot copy the plan."
+  PLAN_SHA="$(sha_file "$PRE.plan.md")"
+  trap on_exit EXIT
+  trap on_signal INT TERM HUP
+  write_status running "" ""
+
+  [ "$KIND" = diff ] && write_patch
+  build_prompt
+
+  local session out="$PRE.review.md.tmp"
+  session="$(jq -r '.session // empty' "$RD/run.json")"
+  if [ -z "$session" ]; then
+    reviewer_argv_new "$out" "$REPO" "$RD"
+  else
+    reviewer_argv_resume "$session" "$out" "$REPO" "$RD"
+  fi
+  : >"$PRE.events.jsonl"
+
+  # The reviewer never sees the variables that switch the gate on, so a Claude reviewer
+  # can't trip the gate or follow the review rule itself.
+  set -m
+  (cd "$REPO" && exec sh -c '
+      l=$1; g=$2; parent=$3; shift 3
+      printf "%s\n" "$$" > "$l.tmp" && mv -f "$l.tmp" "$l"
+      while [ ! -e "$g" ]; do kill -0 "$parent" 2>/dev/null || exit 70; sleep 0.2; done
+      exec "$@"' launcher "$PRE.launched" "$PRE.go" "$$" \
+    env -u REX_PAIR -u CODEX_REVIEW "${REVIEWER_ARGV[@]}") \
+    <"$PRE.prompt.txt" >"$PRE.events.jsonl" 2>"$PRE.stderr.txt" &
+  local child=$!
+  set +m
+
+  local i=0
+  while [ ! -f "$PRE.launched" ] && [ "$i" -lt 100 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -f "$PRE.launched" ] || {
+    kill -KILL "$child" 2>/dev/null
+    die "the reviewer's launcher did not start."
+  }
+  PGID="$(head -n 1 "$PRE.launched")"
+  PGID_START="$(proc_start "$PGID")" # the launcher execs the reviewer: same pid, same start
+  write_status running "" ""
+  : >"$PRE.go"
+
+  # A readable view of what the reviewer is doing, reading the events file on its own.
+  # Both helpers also end themselves if this runner dies without cleaning up (kill -9).
+  local me=$$ filter
+  filter="$(reviewer_view_filter)"
+  set -m
+  (
+    (
+      while kill -0 "$me" 2>/dev/null; do sleep 1; done
+      kill -TERM 0
+    ) </dev/null >/dev/null 2>&1 &
+    tail -n +1 -f "$PRE.events.jsonl" 2>/dev/null | jq -r --unbuffered "$filter" 2>/dev/null
+  ) &
+  VIEW_PID=$!
+
+  # Time limit: end the whole group, then mark it.
+  (
+    t=0
+    while [ "$t" -lt "$TIMEOUT" ]; do
+      kill -0 "$me" 2>/dev/null || exit 0
+      sleep 1
+      t=$((t + 1))
+    done
+    : >"$PRE.timedout"
+    kill -TERM -- "-$PGID" 2>/dev/null
+    sleep 10
+    kill -KILL -- "-$PGID" 2>/dev/null
+  ) </dev/null >/dev/null 2>&1 &
+  WATCH_PID=$!
+  set +m
+
+  wait "$child"
+  local code=$?
+  end_helper "$WATCH_PID"
+  WATCH_PID=""
+  sleep 0.3
+  end_helper "$VIEW_PID"
+  VIEW_PID=""
+  stop_group "$PGID" "$PGID_START" # anything the reviewer left behind
+
+  # Keep the reviewer session for the next rounds. Taken from every round, not just the
+  # first, in case a CLI ever continues a resumed session under a new ID.
+  local new_session
+  new_session="$(reviewer_session_id "$PRE.events.jsonl")"
+  if [ -n "$new_session" ] && [ "$new_session" != "$session" ]; then
+    jq --arg s "$new_session" '.session = $s' "$RD/run.json" | publish "$RD/run.json"
+  fi
+  REVIEWER_ERROR="$(reviewer_error "$PRE.events.jsonl" | tr -d '\r' | cut -c 1-600)"
+
+  # Publish the review, then the status.
+  [ -s "$out" ] || reviewer_final_message "$PRE.events.jsonl" "$out"
+  local verdict="" outcome
+  if [ -s "$out" ]; then
+    mv -f "$out" "$PRE.review.md"
+    verdict="$(parse_verdict "$PRE.review.md")"
+  fi
+  rm -f "$out"
+  if [ -e "$PRE.timedout" ]; then
+    outcome=timeout
+  elif [ "$code" -ne 0 ]; then
+    outcome=failed
+  elif [ -z "$verdict" ]; then
+    outcome=invalid
+  else
+    outcome=ok
+  fi
+  write_status "$outcome" "$verdict" "$code"
+  STATUS_FINAL=1
+  drop_lock
+  printf '\nrex-pair: %s %s %s%s\n  review: %s\n' "$KIND" "$N" "$outcome" "${verdict:+, VERDICT: $verdict}" "$PRE.review.md"
+  [ "$outcome" = ok ]
+}

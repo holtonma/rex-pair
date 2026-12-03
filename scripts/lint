@@ -20,11 +20,9 @@ while IFS= read -r f; do
   [[ -f "$f" ]] && files+=("$f")
 done < <(git ls-files -co --exclude-standard)
 
-# Shell files: by extension, or by a sh/bash/bats shebang. legacy/ holds the unmodified
-# v5 import (pinned by characterization tests) and is linted only for paths and secrets.
+# Shell files: by extension, or by a sh/bash/bats shebang.
 shell=()
 for f in "${files[@]}"; do
-  case "$f" in legacy/*) continue ;; esac
   case "$f" in
     *.sh | *.bash | *.bats) shell+=("$f") ;;
     *)

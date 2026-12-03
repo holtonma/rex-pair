@@ -56,7 +56,7 @@ setup() { cr_setup; }
 @test "unknown options are refused" {
   run "$CR" --bogus
   assert_equal "$status" 2
-  assert_output --partial 'unknown option'
+  assert_output --partial 'unknown command'
 }
 
 @test "a reviewer without the needed flags is refused before anything runs" {
@@ -67,7 +67,7 @@ setup() { cr_setup; }
 }
 
 @test "a missing reviewer CLI is refused" {
-  CODEX_REVIEW_CODEX="$BATS_TEST_TMPDIR/no-such-codex" cr_start rev-args-008
+  REX_PAIR_CODEX_BIN="$BATS_TEST_TMPDIR/no-such-codex" cr_start rev-args-008
   assert_equal "$status" 2
   assert_output --partial 'not on PATH'
 }

@@ -19,5 +19,18 @@ not in a public issue. You'll get an acknowledgement within a few days.
 - **SHIP is bound to the plan's SHA-256.** Editing the plan after SHIP re-locks the gate.
 - **The gate fails closed.** Missing, unreadable, running, failed or timed-out reviews block
   ExitPlanMode.
+- **Reviewers and their read-only mode.**
+  - *codex*: OS sandbox (`codex exec -s read-only`). It can read the machine and run
+    read-only commands such as tests; it can't write.
+  - *claude*: enforced by Claude Code, not the OS. It runs with `--tools Read,Grep,Glob`
+    (no write or code-running tool exists in the session), `--permission-mode dontAsk`,
+    `--restricted` (no Bash, and your user/project settings and hooks don't load) and
+    `--strict-mcp-config` (no MCP servers). `--add-dir` grants read access to the review
+    folder only. Checked live on Claude Code 2.1.335: told to create and edit files, the
+    reviewer had no tool to do it and the repo was unchanged. It can't run tests.
+- **Pids are not trusted alone.** Locks and status files record `PID@START`. A process
+  counts as alive, or gets signalled, only if its start time still matches, so a pid
+  reused after a crash or reboot is never mistaken for a reviewer or killed.
+- **`stop` won't end a live review** unless given `--force`.
 - **Accepted risk:** `rex-pair skip` lets a plan through without SHIP. It's an escape hatch for
   the user, and Claude itself could run it, so it isn't a security boundary.
