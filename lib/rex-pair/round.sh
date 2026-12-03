@@ -193,7 +193,9 @@ run_round() { # RUN [round|diff] [BASE-REF]
       while kill -0 "$me" 2>/dev/null; do sleep 1; done
       kill -TERM 0
     ) </dev/null >/dev/null 2>&1 &
-    tail -n +1 -f "$PRE.events.jsonl" 2>/dev/null | jq -r --unbuffered "$filter" 2>/dev/null
+    # Raw lines, so a non-JSON line on the reviewer's stdout doesn't end the view.
+    tail -n +1 -f "$PRE.events.jsonl" 2>/dev/null |
+      jq -R -r --unbuffered "fromjson? | select(type == \"object\") | ($filter)" 2>/dev/null
   ) &
   VIEW_PID=$!
 
