@@ -57,5 +57,12 @@ not in a public issue. You'll get an acknowledgement within a few days.
   counts as alive, or gets signalled, only if its start time still matches, so a pid
   reused after a crash or reboot is never mistaken for a reviewer or killed.
 - **`stop` won't end a live review** unless given `--force`.
-- **Accepted risk:** `rex-pair skip` lets a plan through without SHIP. It's an escape hatch for
-  the user, and Claude itself could run it, so it isn't a security boundary.
+- **Accepted risk:** `rex-pair skip` lets a plan through without SHIP, for the plan's exact
+  text. It's an escape hatch for the user, and Claude itself could run it, so it isn't a
+  security boundary. The gate makes that less likely, not impossible:
+  - The block reasons Claude sees never mention `skip`.
+  - The command is shown to the user as a hook `systemMessage` on stdout, with exit 2.
+    Claude Code 2.1.336 shows that to the user and not the model. This isn't documented,
+    so a later version may not show it at all, but the block holds either way.
+  - Claude can still learn of `skip` from `rex-pair --help`, or from the output of a
+    `! rex-pair skip`. The hint says to run it in a terminal for that reason.

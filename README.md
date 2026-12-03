@@ -68,14 +68,20 @@ rounds. You watch the review happen in the right pane.
 
 Sessions you start with plain `claude` are not affected.
 
+When the gate blocks, Claude sees why, but not how to get around it: the `skip` command is
+shown to you only, as a hook message. Run it in another terminal, not with `!`, since output
+of `!` goes into Claude's context. (That hook message relies on Claude Code behavior that
+isn't documented; if your version doesn't show it, the table below still applies.)
+
 ### When something goes wrong
 
 | Situation | Command |
 |---|---|
-| Let a plan through without SHIP | `rex-pair skip -- PLAN.md` |
+| Let a plan through without SHIP (also before any review) | `rex-pair skip -- PLAN.md`, in a terminal |
 | A crashed review left a lock or a reviewer behind | `rex-pair stop -- PLAN.md` |
 | End a review that is still running | `rex-pair stop --force -- PLAN.md` |
 | What would the gate decide? | `rex-pair check -- PLAN.md` |
+| ...and does it lock again if the plan is edited? (changes nothing) | `rex-pair check --dry-run -- PLAN.md` |
 | Where are this plan's reviews? | `rex-pair dir -- PLAN.md` |
 
 `rex-pair --help` lists every command.

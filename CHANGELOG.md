@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `rex-pair check --dry-run -- PLAN`: the gate's decision as the plan is, and as if it had
+  been edited, without changing anything. It exits 3 if an edited plan would get through.
+- `rex-pair skip` works before any review was started, for the plan's exact text, until a
+  review starts. Before, the first block a user hit ("no review yet") offered a `skip`
+  that refused.
+- When the gate blocks, the `skip` command is shown to the user only (a hook
+  `systemMessage`); the reason Claude sees no longer mentions it.
 - Project scaffolding: MIT license, lint (shellcheck, shfmt, home-path and secret checks),
   pinned bats test setup, pre-commit hook, CI on macOS (bash 3.2) and Linux.
 - The original `codex-review` v5 imported unchanged as `legacy/codex-review`, with
