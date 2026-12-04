@@ -78,7 +78,15 @@ make_scratch() {
   parent="$(cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || die "cannot use the temp folder ${TMPDIR:-/tmp}."
   SCRATCH="$(mktemp -d "$parent/rex-pair-scratch.XXXXXX")" || die "cannot create a scratch folder in $parent."
   SCRATCH="$(cd -P "$SCRATCH" && pwd -P)" || die "cannot read the scratch folder $SCRATCH."
-  jq -n --arg d "$SCRATCH" --arg p "$parent" '{dir: $d, parent: $p}' | publish "$PRE.scratch"
+  # No reviewer starts with a folder nobody can find again: no record, no round.
+  if ! jq -n --arg d "$SCRATCH" --arg p "$parent" '{dir: $d, parent: $p}' | publish "$PRE.scratch" ||
+    [ ! -f "$PRE.scratch" ]; then
+    local made="$SCRATCH"
+    SCRATCH=""
+    scratch_ok "$made" "$parent" && rmdir "$made" 2>/dev/null
+    [ -e "$made" ] && die "cannot record the scratch folder in $PRE.scratch; remove it yourself: $made"
+    die "cannot record the scratch folder in $PRE.scratch."
+  fi
 }
 
 # The last non-empty line, without CR or trailing blanks, decides the verdict.

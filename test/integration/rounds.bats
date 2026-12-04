@@ -263,6 +263,18 @@ EOF
   assert [ ! -e "$old/round-1.scratch" ]
 }
 
+@test "scratch: if its record can't be written, the round fails, the folder goes, and no reviewer starts" {
+  cr_start rev-scr-0014
+  assert_success
+  mkdir "$(run_dir rev-scr-0014)/round-2.scratch" # a folder where the record must go
+  cr_round rev-scr-0014
+  assert_failure
+  assert_output --partial 'cannot record the scratch folder'
+  assert_equal "$(status_of rev-scr-0014 outcome round-2)" failed
+  assert_equal "$(grep -c '^--- call$' "$MOCK_LOG")" 1 # only round 1's reviewer ran
+  assert_equal "$(scratch_left)" 0
+}
+
 @test "scratch: the guard leaves alone anything rex-pair didn't make" {
   load_proc
   other="$BATS_TEST_TMPDIR/other"
