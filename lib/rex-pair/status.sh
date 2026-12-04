@@ -30,10 +30,49 @@ status_last() { # RUNDIR round|diff
   printf '%s' "$n"
 }
 
+# A status file is readable when it is an object whose outcome is a string.
+status_readable() { jq -e 'type == "object" and (.outcome | type == "string")' "$1" >/dev/null 2>&1; }
+
+# Which of a round (PRE1) and an audit (PRE2) is the latest? Returns 0 for the round.
+# They never run at once (the lock), but times have one-second precision, so a tie on
+# started_at is broken by: running, then finished_at, then the status file's mtime. An
+# unreadable one always wins, so a problem is never hidden behind an older result. On a
+# full tie, the audit.
+status_pick() { # PRE1 PRE2
+  local a="$1.status.json" b="$2.status.json" ka kb
+  status_readable "$a" || return 0
+  status_readable "$b" || return 1
+  ka="$(jq -r '[(.started_at // "" | tostring), (if .outcome == "running" then "1" else "0" end),
+               (.finished_at // "" | tostring)] | join("|")' "$a")|$(file_mtime "$a")"
+  kb="$(jq -r '[(.started_at // "" | tostring), (if .outcome == "running" then "1" else "0" end),
+               (.finished_at // "" | tostring)] | join("|")' "$b")|$(file_mtime "$b")"
+  [ "$ka" \> "$kb" ]
+}
+
+# One item's JSON. N comes from the file name, never from the file. Fields of the wrong
+# type become null; an unreadable file becomes outcome "unreadable".
+status_item() { # PRE round|audit N
+  local s="$1.status.json" alive=null
+  if ! status_readable "$s"; then
+    jq -cn --arg kind "$2" --argjson n "$3" \
+      '{kind: $kind, n: $n, outcome: "unreadable", verdict: null, started_at: null,
+        finished_at: null, runner_alive: null}'
+    return 0
+  fi
+  if [ "$(jq -r '.outcome' "$s")" = running ]; then
+    alive=false
+    id_alive "$(round_runner_id "$1")" && alive=true
+  fi
+  jq -c --arg kind "$2" --argjson n "$3" --argjson alive "$alive" \
+    'def str: if type == "string" then . else null end;
+     {kind: $kind, n: $n, outcome: .outcome, verdict: (.verdict | str),
+      started_at: (.started_at | str), finished_at: (.finished_at | str), runner_alive: $alive}' "$s"
+}
+
 # One review's JSON record, or nothing (return 1) if it has no readable current review.
 status_record() { # PLANDIR NOW-EPOCH
-  local pd="$1" now="$2" run rd plan reviewer repo nr nd pre="" kind="" n=0 s
-  local item=null alive=null gate reason code
+  local pd="$1" now="$2" run rd plan reviewer repo nr nd
+  local item=null gate reason code
   run="$(head -n 1 "$pd/current" 2>/dev/null)"
   printf '%s' "$run" | grep -Eq '^[a-z0-9-]{8,64}$' || return 1
   rd="$pd/runs/$run"
@@ -42,32 +81,19 @@ status_record() { # PLANDIR NOW-EPOCH
   reviewer="$(jq -r '.reviewer // ""' "$rd/run.json")"
   repo="$(jq -r '.repo // ""' "$rd/run.json")"
 
-  # The latest item: the later-started of the last round and the last audit.
+  # The latest item of the last round and the last audit (see status_pick).
   nr="$(status_last "$rd" round)"
   nd="$(status_last "$rd" diff)"
-  if [ "$nr" -gt 0 ]; then pre="$rd/round-$nr" kind=round n="$nr"; fi
-  if [ "$nd" -gt 0 ]; then
-    local sr sd
-    sr="$(jq -r '.started_at // ""' "$rd/round-$nr.status.json" 2>/dev/null)"
-    sd="$(jq -r '.started_at // ""' "$rd/diff-$nd.status.json" 2>/dev/null)"
-    # ISO 8601 UTC times sort as strings.
-    if [ "$nr" -eq 0 ] || [ ! "$sd" \< "$sr" ]; then pre="$rd/diff-$nd" kind=audit n="$nd"; fi
-  fi
-  if [ -n "$pre" ]; then
-    s="$pre.status.json"
-    if jq -e 'type == "object"' "$s" >/dev/null 2>&1; then
-      if [ "$(jq -r '.outcome' "$s")" = running ]; then
-        alive=false
-        id_alive "$(round_runner_id "$pre")" && alive=true
-      fi
-      item="$(jq -c --arg kind "$kind" --argjson alive "$alive" \
-        '{kind: $kind, n: .round, outcome: .outcome, verdict: .verdict,
-          started_at: .started_at, finished_at: .finished_at, runner_alive: $alive}' "$s")"
+  if [ "$nr" -gt 0 ] && [ "$nd" -gt 0 ]; then
+    if status_pick "$rd/round-$nr" "$rd/diff-$nd"; then
+      item="$(status_item "$rd/round-$nr" round "$nr")"
     else
-      item="$(jq -cn --arg kind "$kind" --argjson n "$n" \
-        '{kind: $kind, n: $n, outcome: "unreadable", verdict: null, started_at: null,
-          finished_at: null, runner_alive: null}')"
+      item="$(status_item "$rd/diff-$nd" audit "$nd")"
     fi
+  elif [ "$nr" -gt 0 ]; then
+    item="$(status_item "$rd/round-$nr" round "$nr")"
+  elif [ "$nd" -gt 0 ]; then
+    item="$(status_item "$rd/diff-$nd" audit "$nd")"
   fi
 
   # The gate's own decision, in a subshell: check_plan exits.
@@ -82,7 +108,8 @@ status_record() { # PLANDIR NOW-EPOCH
       age_s: (if $item == null then null
               else (($item.finished_at // $item.started_at) as $t
                     | if $t == null then null
-                      else ($now - ($t | fromdateiso8601)) | if . < 0 then 0 else . end end)
+                      else (try ($now - ($t | fromdateiso8601)) catch null)
+                           | if . == null then null elif . < 0 then 0 else . end end)
               end),
       gate: $gate, gate_reason: (if $reason == "" then null else $reason end)}'
 }
@@ -110,7 +137,7 @@ status_text() {
     (if .gate == "open" then "open"
      elif (.gate_reason // "" | test("the plan file is missing")) then "plan missing"
      else "blocked" end) as $gate |
-    "\(.plan_name | clean)  \(.run | clean)  \(.reviewer | clean)  \($state)  gate: \($gate)"'
+    "\(.plan_name | clean)  \(.run | clean)  \(.reviewer | clean)  \($state)  gate: \($gate)" | clean'
 }
 
 cmd_status() {
@@ -136,6 +163,7 @@ cmd_status() {
     shift
   done
   case "$limit" in '' | *[!0-9]* | 0*) die "--limit must be a positive number: $limit" ;; esac
+  [ "${#limit}" -le 6 ] || die "--limit is too large (at most 999999): $limit"
   now="$(date +%s)"
   recs=""
   if [ -n "$plan" ]; then

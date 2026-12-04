@@ -19,7 +19,11 @@ pname() { basename "$PLAN"; }
 # Every file under the plans folder with its content checksum, to prove nothing changed.
 snapshot() {
   find "$PLANS" \( -type f -o -type l \) | LC_ALL=C sort | while IFS= read -r f; do
-    if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"; else printf '%s %s\n' "$f" "$(cksum <"$f")"; fi
+    if [ -L "$f" ]; then
+      printf '%s -> %s\n' "$f" "$(readlink "$f")"
+    else
+      printf '%s %s %s\n' "$f" "$(cksum <"$f")" "$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f")"
+    fi
   done
 }
 
@@ -144,6 +148,7 @@ snapshot() {
 
 @test "status: reads only: nothing under the plans folder changes, and no lock appears" {
   MOCK_VERDICT=HOLD cr_start rev-stat-0009
+  touch -t 202001010000 "$(run_dir rev-stat-0009)"/*
   before="$(snapshot)"
   cr_status
   assert_success
@@ -151,6 +156,7 @@ snapshot() {
   assert_success
   cr_status -- "$PLAN"
   assert_success
+  # Same second as the snapshot, so a rewrite or touch would show in the mtime.
   assert_equal "$(snapshot)" "$before"
   assert [ ! -e "$(plan_dir)/lock" ]
 }
@@ -180,10 +186,69 @@ snapshot() {
 }
 
 @test "status: bad usage exits 2 with a message" {
-  for args in '--limit 0' '--limit x' '--limit' '--bogus'; do
+  for args in '--limit 0' '--limit x' '--limit' '--bogus' '--limit 99999999999999999999999999'; do
     # shellcheck disable=SC2086 # split on purpose
     cr_status $args
     assert_equal "$status" 2
     assert_output --partial 'rex-pair:'
   done
+}
+
+# ---- Audit-1 regressions ----------------------------------------------------------------
+
+@test "status: a round that started in the same second as an earlier audit is the latest" {
+  MOCK_VERDICT=SHIP cr_start rev-stat-0013
+  MOCK_VERDICT=SHIP cr_diff rev-stat-0013
+  rd="$(run_dir rev-stat-0013)"
+  t="$(jq -r .started_at "$rd/diff-1.status.json")"
+  # Round 2 started the same second the audit did, then timed out; deterministic fixture.
+  jq --arg t "$t" '.round = 2 | .outcome = "timeout" | .verdict = null | .started_at = $t
+      | .finished_at = "2099-01-01T00:00:00Z"' "$rd/round-1.status.json" >"$rd/round-2.status.json"
+  cr_status
+  assert_output --partial 'round 2 timeout'
+  # And the reverse: a round still running beats an audit with the same start.
+  jq '.outcome = "running" | .finished_at = null' "$rd/round-2.status.json" >"$rd/r2" && mv "$rd/r2" "$rd/round-2.status.json"
+  cr_status
+  assert_output --partial 'round 2 running'
+}
+
+@test "status: an unreadable audit or round is shown, never an older result behind it" {
+  MOCK_VERDICT=SHIP cr_start rev-stat-0014
+  MOCK_VERDICT=SHIP cr_diff rev-stat-0014
+  rd="$(run_dir rev-stat-0014)"
+  cp "$rd/diff-1.status.json" "$BATS_TEST_TMPDIR/d1"
+  printf 'not json' >"$rd/diff-1.status.json"
+  cr_status
+  assert_output --partial 'audit 1 unreadable'
+  refute_output --partial 'round 1 SHIP'
+  cp "$BATS_TEST_TMPDIR/d1" "$rd/diff-1.status.json"
+  printf '{"outcome": 5}' >"$rd/round-1.status.json"
+  cr_status
+  assert_output --partial 'round 1 unreadable'
+}
+
+@test "status: a malformed timestamp keeps the review listed, with an unknown age" {
+  MOCK_VERDICT=SHIP cr_start rev-stat-0015
+  s="$(run_dir rev-stat-0015)/round-1.status.json"
+  jq '.finished_at = "broken-date"' "$s" >"$s.new" && mv "$s.new" "$s"
+  cr_status
+  assert_success
+  assert_output --partial 'round 1 SHIP  ? ago'
+  cr_status -- "$PLAN"
+  assert_success
+  assert_output --partial 'rev-stat-0015'
+  cr_status --json
+  assert_equal "$(printf '%s' "$output" | jq -r '.[0].age_s')" null
+}
+
+@test "status: the round number comes from the file name, so a forged one can't add lines" {
+  MOCK_VERDICT=SHIP cr_start rev-stat-0016
+  s="$(run_dir rev-stat-0016)/round-1.status.json"
+  jq '.round = "1\u001b[31m\nFORGED" | .verdict = "SHIP\u001b[0m\nFORGED2"' "$s" >"$s.new" && mv "$s.new" "$s"
+  cr_status
+  assert_success
+  assert_equal "${#lines[@]}" 1
+  refute_output --partial FORGED$'\n'
+  [[ "$output" != *$'\033'* ]] || fail "an escape character reached the output"
+  assert_output --partial 'round 1 SHIP'
 }
