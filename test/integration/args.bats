@@ -71,3 +71,13 @@ setup() { cr_setup; }
   assert_equal "$status" 2
   assert_output --partial 'not on PATH'
 }
+
+@test "the version is a -dev version or has its own CHANGELOG heading" {
+  run "$REPO_ROOT/bin/rex-pair" --version
+  assert_success
+  v="${output#rex-pair }"
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-dev)?$ ]] || fail "not a version: '$v'"
+  case "$v" in *-dev) return 0 ;; esac
+  run grep -Fc "## [$v] - " "$REPO_ROOT/CHANGELOG.md"
+  assert_output 1
+}

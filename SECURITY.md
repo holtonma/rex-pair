@@ -6,9 +6,11 @@ Please report security issues privately through
 [GitHub private vulnerability reporting](https://github.com/holtonma/rex-pair/security/advisories/new),
 not in a public issue. You'll get an acknowledgement within a few days.
 
-## Threat model
+## Supported versions
 
-<!-- Filled in as the implementation lands (plan step 6). Summary of the design: -->
+Fixes go into the latest 0.1.x release.
+
+## Threat model
 
 - **The reviewer is untrusted and must be read-only.** Each reviewer adapter passes its CLI's
   read-only mode. How strong that is depends on the CLI (an OS sandbox for Codex, a tool
@@ -20,6 +22,10 @@ not in a public issue. You'll get an acknowledgement within a few days.
 - **The repo the reviewer reads is pinned** from the pane's environment when a review starts,
   never taken from command-line arguments.
 - **SHIP is bound to the plan's SHA-256.** Editing the plan after SHIP re-locks the gate.
+  There is a second way through, by design: after 4 completed rounds in the current
+  review, the plan passes without SHIP if the latest round completed on its exact current
+  text. Revisions between rounds don't reset the count. This keeps a standing
+  disagreement from blocking forever, and the rule makes Claude tell you what's unresolved.
 - **The gate fails closed.** Missing, unreadable, running, failed or timed-out reviews block
   ExitPlanMode.
 - **Reviewers and their read-only mode.**

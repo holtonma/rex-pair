@@ -5,8 +5,8 @@
 rex-pair opens a [Rex](https://www.superlogical.com/rex) session with two panes: Claude Code on
 the left, a read-only reviewer (Codex or Claude; Gemini is experimental) on the right. When Claude finishes a plan, it
 sends it to the reviewer and revises until the reviewer says `VERDICT: SHIP`. A hook blocks
-`ExitPlanMode` until then, for that exact plan text. After implementing, Claude has the reviewer
-audit the diff too.
+`ExitPlanMode` until then, for that exact plan text (or until 4 rounds are done, or you
+`skip`). After implementing, Claude has the reviewer audit the diff too.
 
 The background story: [Exploring Rex (Part 1): addressable panes](https://holtonma.github.io/posts/exploring-rex-part-1-addressable-panes/).
 
@@ -20,12 +20,16 @@ The background story: [Exploring Rex (Part 1): addressable panes](https://holton
                                              writes findings + VERDICT: SHIP | HOLD
  "rex-pair wait" reads it  ◀───────────────  review.md + status.json on disk
  HOLD: fixes the plan, next round
- SHIP: ExitPlanMode is allowed  (hook checks the plan's SHA-256)
+ SHIP: ExitPlanMode is allowed  (hook checks the plan's SHA-256;
+       also after 4 rounds, or your skip)
  implements, then "review --diff"  ───────▶  audits the changes against the plan
 ```
 
 - **Fail-closed gate.** No review, a running or failed round, or a plan edited after SHIP: the
-  `ExitPlanMode` hook says no. It only applies to sessions started with `rex-pair open`.
+  `ExitPlanMode` hook says no. It opens for the plan's exact current text on SHIP, after 4
+  completed rounds in the review (the latest one on that text; revising between rounds
+  doesn't reset the count, so a standing disagreement can't block forever), or on your
+  `skip`. It only applies to sessions started with `rex-pair open`.
 - **Read-only reviewer.** Codex runs in its OS sandbox, writing only to a per-round scratch
   folder for its tests; Claude runs with only Read, Grep and Glob.
 - **Everything on disk.** Each round's prompt, review and status is kept under
@@ -53,7 +57,9 @@ saved next to them). Use `--prefix DIR` to install somewhere else. Add `~/.local
 `PATH` to type just `rex-pair`; the examples below assume it. `doctor` tells you anything still
 missing.
 
-To upgrade, `git pull` and run `./install.sh` again.
+To upgrade, `git pull` and run `./install.sh` again. For a fixed version, check out a
+release tag first (`git checkout v0.1.0`); see
+[Releases](https://github.com/holtonma/rex-pair/releases).
 
 ## Use
 
@@ -68,6 +74,14 @@ Claude sends the plan to the right pane, waits for the verdict and revises on HO
 rounds. You watch the review happen in the right pane.
 
 Sessions you start with plain `claude` are not affected.
+
+### What Claude does
+
+`install` adds a rule to `~/.claude/CLAUDE.md`. In a `rex-pair open` session it tells Claude
+to send the plan to the right pane, wait with `rex-pair wait` (never by polling the pane),
+fold in valid findings and note rejected ones with a reason, stop after SHIP or 4 rounds,
+and never edit the plan after SHIP. After implementing, Claude runs up to 3 `--diff`
+audits. Those are instructions; the hook is the part that's enforced.
 
 When the gate blocks, Claude sees why, but not how to get around it: the `skip` command is
 shown to you only, as a hook message. Run it in another terminal, not with `!`, since output
@@ -136,6 +150,56 @@ The old `codex-review` keeps working until you remove it; the two never share st
 
 This removes the hook, the rule and the installed copy. Your review history stays in
 `~/.claude/plans/rex-pair-reviews/`.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| The gate never blocks | The session wasn't started with `rex-pair open` (it sets `REX_PAIR=1`), or the hook is missing. Run `rex-pair doctor`. |
+| "stale lock from a process that is gone" | A review crashed. `rex-pair stop -- PLAN.md` clears it. |
+| A round ended `failed` (a usage limit, a sign-in problem) | The reviewer's own error is in the round's status and `wait` prints it. Sign in or wait, then Claude runs the next round. |
+| `wait` gave up (`REX_PAIR_WAIT_TIMEOUT`, default 1500 s) | The review may still be running. Run `wait` again, or end the review with `rex-pair stop --force -- PLAN.md`; plain `stop` refuses while it runs. |
+| A round ended `timeout` (`REX_PAIR_TIMEOUT`) | The reviewer was already stopped. Run the next round, or raise the limit. |
+| "could not remove the reviewer's scratch folder" | `rex-pair stop -- PLAN.md` tries again. |
+| The right pane isn't at a shell prompt (a trust or sign-in prompt) | Answer it there. Claude stops and asks you when it sees one. |
+| No skip hint when the gate blocks | Your Claude Code version doesn't show hook messages. Use the table under [Use](#use). |
+
+## Files
+
+Each plan's reviews are in `~/.claude/plans/rex-pair-reviews/<sha256 of the plan's path>/`;
+`rex-pair dir -- PLAN.md` prints the folder. Under `runs/RUN/`:
+
+- `run.json`: the plan, repo, base commit, reviewer and its session.
+- `round-N.*`: a frozen copy of the plan, the prompt, the reviewer's events and stderr, the
+  review and the status.
+- `diff-N.*`: the same for diff audits, plus the `.patch` that was audited.
+
+## FAQ
+
+**Why not just switch Claude to another model after planning, or have Claude call Codex
+itself?** You can, but that's a request Claude may skip. rex-pair adds a hook that refuses
+`ExitPlanMode` for the plan's exact text until SHIP, 4 completed rounds, or your `skip`. The
+reviewer also starts from a clean context with just the plan and the repo, not the author's
+conversation, so it doesn't inherit the author's assumptions. It runs in its own CLI's
+harness and read-only mode (Codex's sandbox can run your tests). Its tool calls and
+exploration stay in its own pane and logs; Claude reads only the findings and the verdict.
+And every round is kept on disk.
+
+**Does it slow me down?** A round takes a few minutes, depending on the reviewer and the
+plan. `REX_PAIR_TIMEOUT` caps it, and `skip` is there when you've already decided.
+
+**Which reviewer should I use?** Codex, the default: it's held read-only by an OS sandbox
+and can run the tests. Use Claude if you don't have Codex; it's read-only by policy and
+can't run tests. Gemini is experimental.
+
+**Does it work outside Rex, or on Linux?** No. It drives Rex panes, and Rex is macOS-only.
+CI also runs on Linux, to keep the shell code portable.
+
+**Can the reviewer change my code?** No: see [Reviewers](#reviewers) for how each one is held
+read-only, and [SECURITY.md](SECURITY.md) for the details.
+
+**Can Claude get around the gate?** Claude could run `skip` itself. The gate makes that
+unlikely, not impossible: see the accepted risk in [SECURITY.md](SECURITY.md).
 
 ## Security
 
