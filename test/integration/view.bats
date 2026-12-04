@@ -57,6 +57,9 @@ banner_line() { printf '%s\n' "$output" | grep -E "^=== $1" | head -n 1; }
   assert_line --regexp '^=== TIMEOUT - round 2 - '
   MOCK_VERDICT=none cr_round rev-view-0004
   assert_line --regexp '^=== INVALID - round 3 - '
+  # A review that finished without a verdict is not "stopped", and has no error line.
+  refute_output --partial 'stopped before'
+  refute_line --regexp '^    error'
 }
 
 @test "view: color only when asked for on a non-terminal; NO_COLOR and TERM=dumb win" {

@@ -31,7 +31,7 @@ style_init() {
   esac
   # The pane's shell doesn't export COLUMNS, so ask the terminal first. A size of 0 (a
   # pty whose size was never set) counts as unknown.
-  [ -t 1 ] && w="$(stty size </dev/tty 2>/dev/null | awk '{ print $2 }')"
+  [ -t 1 ] && w="$(stty size 2>/dev/null </dev/tty | awk '{ print $2 }')"
   case "$w" in '' | *[!0-9]* | 0) w="${COLUMNS:-}" ;; esac
   case "$w" in '' | *[!0-9]* | 0) w=80 ;; esac
   [ "${#w}" -le 4 ] || w=200
@@ -124,10 +124,10 @@ print_banner() { # OUTCOME VERDICT KIND N SECS ERROR REVIEW-PATH
   fi
   printf '\n%s%s%s\n' "$color" "$(rule_line "$text")" "$C_RESET"
   if [ "$label" != SHIP ] && [ "$label" != HOLD ]; then
-    err="$(printf '%s' "$6" | head -c 200)"
+    # The first non-empty line of the error, if there is one.
+    err="$(printf '%s\n' "$6" | tr -d '\r' | awk 'NF { print; exit }' | head -c 200)"
     err="$(clean_text "$err")"
-    [ -n "$err" ] || err="stopped before the review finished"
-    printf '    error   %s\n' "$err"
+    [ -n "$err" ] && printf '    error   %s\n' "$err"
   fi
   [ -f "$7" ] && printf '    review  %s\n' "$7"
   return 0

@@ -78,3 +78,15 @@ MD
   assert_line --index 0 'rex-pair: bad[2Jpath'
   assert_line --index 1 'next'
 }
+
+@test "print_banner: the first non-empty line of an error, and no error line without one" {
+  unset REX_PAIR_COLOR LC_CTYPE LANG COLUMNS
+  export LC_ALL=C
+  style_init
+  run print_banner failed "" round 1 5 "$(printf '\nAPI Error: 529\nOverloaded, retry')" "$BATS_TEST_TMPDIR/none.md"
+  assert_line '    error   API Error: 529'
+  refute_output --partial 'Overloaded'
+  run print_banner invalid "" round 2 5 "" "$BATS_TEST_TMPDIR/none.md"
+  assert_line --partial 'INVALID - round 2 - 5s'
+  refute_line --regexp '^    error'
+}

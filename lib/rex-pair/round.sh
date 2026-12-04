@@ -65,7 +65,12 @@ on_exit() {
   drop_lock
   # Display only, after the cleanup and in a subshell: it can never skip either.
   if [ -n "$early" ]; then
-    (print_banner failed "" "$KIND" "$N" "$(($(date +%s) - ${START_EPOCH:-0}))" "$REVIEWER_ERROR" "$PRE.review.md") 2>/dev/null || true
+    (
+      err="$REVIEWER_ERROR"
+      [ -n "$err" ] || err="$(awk 'NF { l = $0 } END { print l }' "$PRE.stderr.txt" 2>/dev/null)"
+      [ -n "$err" ] || err="stopped before the review finished"
+      print_banner failed "" "$KIND" "$N" "$(($(date +%s) - ${START_EPOCH:-0}))" "$err" "$PRE.review.md"
+    ) 2>/dev/null || true
   fi
 }
 on_signal() { exit 130; }
