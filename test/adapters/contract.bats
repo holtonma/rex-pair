@@ -26,6 +26,7 @@ args_of_call() { # N -> the argv of mock call N, one per line
       done
       [ "$REVIEWER_NAME" = "$(basename "$1" .sh)" ] || { echo "bad REVIEWER_NAME"; exit 1; }
       case "$REVIEWER_READONLY" in sandbox | policy) ;; *) echo "bad REVIEWER_READONLY"; exit 1 ;; esac
+      case "${REVIEWER_SCRATCH:-}" in "" | yes) ;; *) echo "bad REVIEWER_SCRATCH"; exit 1 ;; esac
       jq -n "$(reviewer_view_filter)" >/dev/null 2>&1 || jq -n "null | $(reviewer_view_filter)" >/dev/null || { echo "bad jq filter"; exit 1; }
     ' _ "$f"
     assert_success
@@ -124,7 +125,39 @@ args_of_call() { # N -> the argv of mock call N, one per line
   REX_PAIR_REVIEWER=codex cr_start rev-cx-note01 "$other"
   assert_success
   run bash -c 'tail -n 1 "$1"/runs/rev-cx-note01/round-1.prompt.txt' _ "$(plan_dir "$other")"
-  assert_output --partial 'run read-only commands, such as the tests'
+  assert_output --partial 'you may write only in your scratch folder'
+  scratch="$(awk '/^--- call$/ { c++ } c == 2 && /^cwd=/ { print substr($0, 5) }' "$MOCK_LOG")"
+  assert_output --partial "scratch folder $scratch,"
+}
+
+@test "both rubrics allow writing only in the scratch folder the note gives" {
+  for r in rubric-plan.md rubric-diff.md; do
+    run grep -F "Edit nothing (the one exception: a scratch folder, if the note at the end of this prompt gives you one)." \
+      "$REPO_ROOT/share/rex-pair/$r"
+    assert_success
+    run grep -c 'scratch' "$REPO_ROOT/share/rex-pair/$r"
+    assert_output 1
+  done
+}
+
+@test "codex: refused when either exec or exec resume lacks --skip-git-repo-check" {
+  MOCK_HELP_MISSING=--skip-git-repo-check cr_start rev-cx-oldcli
+  assert_failure
+  assert_output --partial 'update Codex'
+  run test -e "$MOCK_LOG"
+  assert_failure # never started
+}
+
+@test "every reviewer: Rex's variables never reach the reviewer" {
+  export REX_SERVER=unix:///x.sock REX_BLOCK=block:1 REX_SESSION=s1 REX_PAIR_SESSION=s2 REX_PAIR_PANE=p1
+  REX_PAIR_REVIEWER=claude cr_start rev-rex-env1
+  REX_PAIR_REVIEWER=codex cr_start rev-rex-env2
+  gem_env
+  cr_start rev-rex-env3
+  for v in REX_SERVER REX_BLOCK REX_SESSION REX_PAIR_SESSION REX_PAIR_PANE; do
+    run grep -c "^env_$v=<unset>\$" "$MOCK_LOG"
+    assert_equal "$v:$output" "$v:3"
+  done
 }
 
 # ---- Codex ---------------------------------------------------------------------------------

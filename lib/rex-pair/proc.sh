@@ -128,6 +128,64 @@ end_helper() {
   return 0
 }
 
+# ---- Scratch folders (see round.sh make_scratch) ------------------------------------------
+#
+# $PRE.scratch records {dir, parent}. A folder is removed only if it is exactly what
+# rex-pair made: an absolute path, named rex-pair-scratch.XXXXXX (6 letters or digits),
+# with no .. in it, a real folder (not a symlink), whose parent's real path is the
+# recorded one. The record goes only once the folder is gone, so `stop` can retry.
+
+scratch_ok() { # DIR PARENT
+  local d="$1" p="$2" base suf real
+  [ -n "$d" ] && [ -n "$p" ] || return 1
+  case "$d" in /*) ;; *) return 1 ;; esac
+  case "/$d/" in */../*) return 1 ;; esac
+  base="${d##*/}"
+  case "$base" in rex-pair-scratch.*) ;; *) return 1 ;; esac
+  suf="${base#rex-pair-scratch.}"
+  [ "${#suf}" = 6 ] || return 1
+  case "$suf" in *[!A-Za-z0-9]*) return 1 ;; esac
+  [ -d "$d" ] && [ ! -L "$d" ] || return 1
+  real="$(cd -P "$(dirname "$d")" 2>/dev/null && pwd -P)" || return 1
+  [ "$real" = "$p" ]
+}
+
+scratch_rm() { # PRE: 0 when the folder is gone (or there was none), 1 when it is left
+  local rec="$1.scratch" d p
+  [ -f "$rec" ] || return 0
+  d="$(jq -r '.dir // empty' "$rec" 2>/dev/null)"
+  p="$(jq -r '.parent // empty' "$rec" 2>/dev/null)"
+  if scratch_ok "$d" "$p"; then
+    rm -rf "$d" 2>/dev/null || {
+      chmod -R u+w "$d" 2>/dev/null
+      rm -rf "$d" 2>/dev/null
+    }
+  fi
+  if [ -n "$d" ] && [ ! -e "$d" ] && [ ! -L "$d" ]; then
+    rm -f "$rec"
+    return 0
+  fi
+  printf "rex-pair: could not remove the reviewer's scratch folder %s; rex-pair stop retries.\n" "${d:-(unreadable record $rec)}" >&2
+  return 1
+}
+
+# Retry the scratch records of every review of this plan, skipping rounds that may still
+# be active (status running with a live runner or reviewer, or unreadable).
+scratch_retry_all() {
+  local rec pre outcome
+  for rec in "$PLANDIR"/runs/*/*.scratch; do
+    [ -f "$rec" ] || continue
+    pre="${rec%.scratch}"
+    outcome="$(jq -r '.outcome // empty' "$pre.status.json" 2>/dev/null)"
+    if [ -z "$outcome" ] ||
+      { [ "$outcome" = running ] && { id_alive "$(round_runner_id "$pre")" || round_group_alive "$pre"; }; }; then
+      printf 'rex-pair: %s may still be running; leaving its scratch folder.\n' "$pre" >&2
+      continue
+    fi
+    scratch_rm "$pre" || true
+  done
+}
+
 # Refuse while any round or audit of review dir $1 is still running; mark the ones whose
 # runner and reviewer have both gone as abandoned.
 recover() {
@@ -143,6 +201,7 @@ recover() {
     if round_group_alive "$pre"; then
       die "the reviewer from $(basename "$pre") is still running. End it with: $(cmd_for stop)"
     fi
+    scratch_rm "$pre" || true
     jq --arg t "$(now)" '.outcome = "abandoned" | .finished_at = $t' "$s" | publish "$s"
   done
 }

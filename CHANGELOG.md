@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The Codex reviewer can run the tests: each round gets a scratch folder under TMPDIR, its
+  only writable place, which is deleted after the round (`rex-pair stop` retries if that
+  fails). Codex now runs in `workspace-write` with that folder as its only writable root.
+- Tests that need `ps` skip where it is blocked (as in Codex's sandbox), but never in CI.
+
+### Changed
+- Reviewers no longer inherit Rex's variables (`REX_SERVER`, `REX_BLOCK`, `REX_SESSION`,
+  `REX_PAIR_SESSION`, `REX_PAIR_PANE`).
+- Requirements: macOS only, since Rex is macOS-only.
 - `rex-pair check --dry-run -- PLAN`: the gate's decision as the plan is, and as if it had
   been edited, without changing anything. It exits 3 if an edited plan would get through.
 - `rex-pair skip` works before any review was started, for the plan's exact text, until a

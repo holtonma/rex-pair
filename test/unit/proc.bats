@@ -21,6 +21,7 @@ setup() {
 }
 
 @test "the real boot_time is a plausible epoch time in the past" {
+  needs_proc_info
   run boot_time
   assert_success
   now="$(date +%s)"
@@ -30,6 +31,7 @@ setup() {
 }
 
 @test "the real proc_start is stable for a process, across calls and across TZ and locale" {
+  needs_proc_info
   sleep 30 &
   a=$!
   first="$(proc_start "$a")"
@@ -44,6 +46,7 @@ setup() {
 }
 
 @test "id_alive: right start alive, wrong start dead, dead pid dead, unknown start alive" {
+  needs_proc_info
   sleep 30 &
   a=$!
   run id_alive "$(proc_id "$a")"
@@ -60,4 +63,20 @@ setup() {
   assert_failure
   run id_alive 'not-a-pid@x'
   assert_failure
+}
+
+# ---- needs_proc_info (test/helpers.bash) ------------------------------------------------
+
+@test "needs_proc_info: the proc tests skip where ps is blocked, but never in CI" {
+  stub="$BATS_TEST_TMPDIR/stub"
+  mkdir -p "$stub"
+  printf '#!/bin/sh\nexit 1\n' >"$stub/ps"
+  chmod +x "$stub/ps"
+  bats="$REPO_ROOT/.deps/bats-core/bin/bats"
+  run env -u CI PATH="$stub:$PATH" "$bats" -f 'the real|id_alive: right' "$REPO_ROOT/test/unit/proc.bats"
+  assert_success
+  assert_equal "$(grep -c '# skip' <<<"$output")" 3
+  run env CI=1 PATH="$stub:$PATH" "$bats" -f 'the real proc_start' "$REPO_ROOT/test/unit/proc.bats"
+  assert_failure # not skipped: CI must see the failure
+  refute_output --partial '# skip'
 }

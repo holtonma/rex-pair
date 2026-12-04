@@ -26,13 +26,14 @@ The background story: [Exploring Rex (Part 1): addressable panes](https://holton
 
 - **Fail-closed gate.** No review, a running or failed round, or a plan edited after SHIP: the
   `ExitPlanMode` hook says no. It only applies to sessions started with `rex-pair open`.
-- **Read-only reviewer.** Codex runs in its OS sandbox; Claude runs with only Read, Grep and Glob.
+- **Read-only reviewer.** Codex runs in its OS sandbox, writing only to a per-round scratch
+  folder for its tests; Claude runs with only Read, Grep and Glob.
 - **Everything on disk.** Each round's prompt, review and status is kept under
   `~/.claude/plans/rex-pair-reviews/`.
 
 ## Requirements
 
-- macOS or Linux, bash 3.2 or later, and `jq`
+- macOS (Rex is macOS-only), bash 3.2 or later, and `jq`
 - [Rex](https://www.superlogical.com/rex) and [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 - A reviewer CLI, signed in: [Codex](https://github.com/openai/codex) (default) or Claude Code
   ([Gemini CLI](https://github.com/google-gemini/gemini-cli) 0.72+ is experimental)
@@ -90,7 +91,7 @@ isn't documented; if your version doesn't show it, the table below still applies
 
 | Reviewer | Read-only by | Runs tests | Resumes its session |
 |---|---|---|---|
-| `codex` (default) | OS sandbox (`-s read-only`) | yes | yes |
+| `codex` (default) | OS sandbox: it can write only to a scratch folder made for each round and deleted after it | yes, from that folder | yes |
 | `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
 | `gemini` (experimental) | Gemini CLI policy: an admin policy that allows only file-reading tools; a clean Gemini home; the repo untrusted | no | yes |
 

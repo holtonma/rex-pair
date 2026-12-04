@@ -9,6 +9,7 @@
 
 RD="" PRE="" N="" KIND="" STATUS_FINAL="" PGID="" PGID_START="" VIEW_PID="" WATCH_PID=""
 STARTED="" HEAD="" DIRTY="" PLAN_SHA="" REPO="" BASE="" BASE_COMMIT="" REVIEWER_ERROR=""
+SCRATCH="" SCRATCH_LEFT=""
 
 git_head() { git -C "$1" rev-parse HEAD 2>/dev/null || printf 'none'; }
 git_dirty() {
@@ -32,7 +33,7 @@ write_status() { # outcome verdict exit_code
     --arg reviewer "$REVIEWER_NAME" \
     --arg session "$(jq -r '.session // ""' "$RD/run.json")" \
     --arg stderr "$(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" \
-    --arg error "$REVIEWER_ERROR" \
+    --arg error "$REVIEWER_ERROR" --arg scratch_left "$SCRATCH_LEFT" \
     '{round: $round, kind: $kind, outcome: $outcome,
       verdict: (if $verdict == "" then null else $verdict end),
       exit_code: (if $code == "" then null else ($code | tonumber) end),
@@ -45,7 +46,8 @@ write_status() { # outcome verdict exit_code
       base_commit: (if $base_commit == "" then null else $base_commit end),
       plan_sha: $plan_sha, review_sha: $review_sha, reviewer: $reviewer,
       session: (if $session == "" then null else $session end),
-      error: (if $error == "" then null else $error end), stderr_tail: $stderr}' |
+      error: (if $error == "" then null else $error end), stderr_tail: $stderr}
+     + (if $scratch_left == "" then {} else {scratch_left: $scratch_left} end)' |
     publish "$PRE.status.json"
 }
 
@@ -54,12 +56,30 @@ on_exit() {
   end_helper "$VIEW_PID"
   if [ -n "$PRE" ] && [ -z "$STATUS_FINAL" ]; then
     stop_group "$PGID" "$PGID_START"
+    scratch_cleanup
     rm -f "$PRE.review.md.tmp"
     write_status failed "" "" 2>/dev/null
   fi
   drop_lock
 }
 on_signal() { exit 130; }
+
+# Remove this round's scratch folder; if it can't be, keep its record (for `stop`) and
+# say so in the final status.
+scratch_cleanup() {
+  [ -n "$SCRATCH" ] || return 0
+  scratch_rm "$PRE" || SCRATCH_LEFT="$SCRATCH"
+}
+
+# A scratch folder for adapters that want one: under TMPDIR, never in the plans folder,
+# recorded (real path and real parent) before the reviewer can start.
+make_scratch() {
+  local parent
+  parent="$(cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || die "cannot use the temp folder ${TMPDIR:-/tmp}."
+  SCRATCH="$(mktemp -d "$parent/rex-pair-scratch.XXXXXX")" || die "cannot create a scratch folder in $parent."
+  SCRATCH="$(cd -P "$SCRATCH" && pwd -P)" || die "cannot read the scratch folder $SCRATCH."
+  jq -n --arg d "$SCRATCH" --arg p "$parent" '{dir: $d, parent: $p}' | publish "$PRE.scratch"
+}
 
 # The last non-empty line, without CR or trailing blanks, decides the verdict.
 parse_verdict() {
@@ -144,6 +164,8 @@ run_round() { # RUN [round|diff] [BASE-REF]
   # shellcheck disable=SC2034 # read by die (wait.sh)
   ATTEMPT_FILE=""
 
+  [ "${REVIEWER_SCRATCH:-}" = yes ] && make_scratch
+  test_pause scratch-made
   [ "$KIND" = diff ] && write_patch
   build_prompt
 
@@ -157,14 +179,21 @@ run_round() { # RUN [round|diff] [BASE-REF]
   : >"$PRE.events.jsonl"
 
   # The reviewer never sees the variables that switch the gate on, so a Claude reviewer
-  # can't trip the gate or follow the review rule itself.
+  # can't trip the gate or follow the review rule itself, nor Rex's, which say where
+  # Claude's pane is. (macOS env: every -u before the first NAME=value.)
+  local cwd="$REPO" envset=()
+  if [ -n "$SCRATCH" ]; then
+    cwd="$SCRATCH"
+    envset=("TMPDIR=$SCRATCH")
+  fi
   set -m
-  (cd "$REPO" && exec sh -c '
+  (cd "$cwd" && exec sh -c '
       l=$1; g=$2; parent=$3; shift 3
       printf "%s\n" "$$" > "$l.tmp" && mv -f "$l.tmp" "$l"
       while [ ! -e "$g" ]; do kill -0 "$parent" 2>/dev/null || exit 70; sleep 0.2; done
       exec "$@"' launcher "$PRE.launched" "$PRE.go" "$$" \
-    env -u REX_PAIR -u CODEX_REVIEW "${REVIEWER_ARGV[@]}") \
+    env -u REX_PAIR -u CODEX_REVIEW -u REX_SERVER -u REX_BLOCK -u REX_SESSION \
+    -u REX_PAIR_SESSION -u REX_PAIR_PANE ${envset[@]+"${envset[@]}"} "${REVIEWER_ARGV[@]}") \
     <"$PRE.prompt.txt" >"$PRE.events.jsonl" 2>"$PRE.stderr.txt" &
   local child=$!
   set +m
@@ -223,6 +252,7 @@ run_round() { # RUN [round|diff] [BASE-REF]
   end_helper "$VIEW_PID"
   VIEW_PID=""
   stop_group "$PGID" "$PGID_START" # anything the reviewer left behind
+  scratch_cleanup                  # before the final status: a crash here leaves it running
 
   # Keep the reviewer session for the next rounds. Taken from every round, not just the
   # first, in case a CLI ever continues a resumed session under a new ID.

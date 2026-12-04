@@ -14,14 +14,29 @@ not in a public issue. You'll get an acknowledgement within a few days.
   read-only mode. How strong that is depends on the CLI (an OS sandbox for Codex, a tool
   permission policy for Claude and Gemini). `rex-pair doctor` and the README say which.
 - **Plan and review text are data.** They are never evaluated or pasted into a command line.
+- **The reviewer doesn't inherit Rex's variables** (`REX_SERVER`, `REX_BLOCK`, `REX_SESSION`,
+  `REX_PAIR_SESSION`, `REX_PAIR_PANE`), which say where Claude's pane is. Defense in depth:
+  the reviewers have no way to use them anyway.
 - **The repo the reviewer reads is pinned** from the pane's environment when a review starts,
   never taken from command-line arguments.
 - **SHIP is bound to the plan's SHA-256.** Editing the plan after SHIP re-locks the gate.
 - **The gate fails closed.** Missing, unreadable, running, failed or timed-out reviews block
   ExitPlanMode.
 - **Reviewers and their read-only mode.**
-  - *codex*: OS sandbox (`codex exec -s read-only`). It can read the machine and run
-    read-only commands such as tests; it can't write.
+  - *codex*: OS sandbox (`codex exec -s workspace-write`). It can read the machine, and
+    write only to a scratch folder that rex-pair makes for each round under your TMPDIR
+    (never in the plans folder), so it can run tests. That folder is its working folder,
+    its TMPDIR and its only writable root: `writable_roots` is always set on the command
+    line, so a `writable_roots` in your Codex config can't add folders, and `/tmp`, `$TMPDIR`
+    and the network are excluded. The folder is deleted after the round, also after a
+    failure, a timeout or a crash (`rex-pair stop`), and only if it is exactly a folder
+    rex-pair made (name, real parent, not a symlink, no `..`). If deleting fails, the
+    round's status says `scratch_left`, and `rex-pair stop` retries. Checked live on
+    codex-cli 0.172.0: the repo, `/tmp` and the plans folder stay unwritable, and the
+    sandbox blocks the Rex socket (`rex send`), so the reviewer can't type into Claude's
+    pane. Accepted gap: a test process that leaves its process group can outlive the
+    round and write into the folder after it was removed; that leftover is under your
+    TMPDIR.
   - *claude*: enforced by Claude Code, not the OS. It runs with `--tools Read,Grep,Glob`
     (no write or code-running tool exists in the session), `--permission-mode dontAsk`,
     `--restricted` (no Bash, and your user/project settings and hooks don't load) and

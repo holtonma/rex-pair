@@ -1,4 +1,4 @@
-You are auditing an implementation, not a plan. Be adversarial. Edit nothing.
+You are auditing an implementation, not a plan. Be adversarial. Edit nothing (the one exception: a scratch folder, if the note at the end of this prompt gives you one).
 
 Check that the changes do what the approved plan says, and look for bugs, missing pieces, and
 anything the plan required that is not there. Read any file you need in the repository (what else

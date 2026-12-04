@@ -156,6 +156,7 @@ paused_round() { # POINT RUN NAME
 # ---- Process identity (pids get reused after crashes and reboots) ---------------------------
 
 @test "a lock naming a live but different process (reused pid) counts as stale" {
+  needs_proc_info
   cr_start rev-reuse-001
   start_live
   fake_lock "$LIVE@Mon Jan 1 00:00:00 2001" # right pid, wrong start time
@@ -170,6 +171,7 @@ paused_round() { # POINT RUN NAME
 }
 
 @test "a 'running' round whose runner pid now belongs to another process is abandoned, and that process is left alone" {
+  needs_proc_info
   cr_start rev-reuse-002
   start_live
   s="$(run_dir rev-reuse-002)/round-2.status.json"

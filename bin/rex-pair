@@ -56,6 +56,7 @@ load_reviewer() { # NAME
     '' | *[!a-z0-9-]*) die "unknown reviewer: $1" ;;
   esac
   [ -f "$LIB_DIR/reviewers/$1.sh" ] || die "unknown reviewer: $1 (available: $(available_reviewers))"
+  REVIEWER_SCRATCH="" # optional in the contract: only adapters that want one set it
   # shellcheck source=../lib/rex-pair/reviewers/codex.sh
   . "$LIB_DIR/reviewers/$1.sh"
 }
@@ -255,6 +256,7 @@ cmd_stop() { # [--force] PLAN
     rm -f "$PLANDIR/lock"
   fi
   recover "$PLANDIR/runs/$run"
+  scratch_retry_all
   printf 'rex-pair: stopped; the next round can run.\n'
 }
 

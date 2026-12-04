@@ -19,7 +19,7 @@ setup() {
   assert_failure 1
   assert_line --partial 'FAIL  the ExitPlanMode hook is not installed'
   assert_output --partial " install"
-  assert_line --partial 'ok    reviewer codex (read-only by sandbox)'
+  assert_line --partial 'ok    reviewer codex (read-only by sandbox, except a scratch folder)'
   assert_line --partial 'ok    reviewer claude (read-only by policy)'
 }
 
