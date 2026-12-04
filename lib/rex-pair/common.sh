@@ -3,7 +3,8 @@
 # Basics shared by every command: messages, time, hashing, atomic writes, quoting.
 
 die() {
-  printf 'rex-pair: %s\n' "$*" >&2
+  # Without control characters (newline and tab kept): messages can hold a plan path.
+  printf 'rex-pair: %s\n' "$(printf '%s' "$*" | LC_ALL=C tr -d '\000-\010\013-\037\177')" >&2
   # While a review command is starting, tell `wait` why it failed (wait.sh).
   if declare -F record_attempt_failure >/dev/null; then record_attempt_failure "$*"; fi
   exit 2

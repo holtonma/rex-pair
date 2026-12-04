@@ -71,7 +71,9 @@ rex-pair open . -- --model opus                 # arguments after -- go to claud
 
 Then work as usual: ask Claude for a plan (plan mode, Shift+Tab). Before leaving plan mode,
 Claude sends the plan to the right pane, waits for the verdict and revises on HOLD, up to 4
-rounds. You watch the review happen in the right pane.
+rounds. You watch the review happen in the right pane: each round starts with a header
+(round, reviewer, plan) and ends with a banner (SHIP, HOLD with its number of findings, or
+what went wrong).
 
 Sessions you start with plain `claude` are not affected.
 
@@ -132,6 +134,7 @@ longer works for Gemini CLI, and the reviewer doesn't use your `~/.gemini` login
 | `REX_PAIR_CLAUDE_MODEL` | Claude Code's | model for the `claude` reviewer |
 | `REX_PAIR_GEMINI_MODEL` | Gemini CLI's | model for the `gemini` reviewer |
 | `REX_PAIR_CODEX_BIN`, `REX_PAIR_CLAUDE_BIN`, `REX_PAIR_GEMINI_BIN` | `codex`, `claude`, `gemini` | reviewer commands |
+| `REX_PAIR_COLOR` | `auto` | colors in the review pane: `auto` (on a terminal), `always`, `never`; `NO_COLOR` turns them off |
 | `REX_PAIR_ALLOW_UNSANDBOXED` | unset | `1` allows the experimental `gemini` reviewer |
 | `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |
 

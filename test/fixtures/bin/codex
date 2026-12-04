@@ -17,6 +17,7 @@
 #                       exit 75), so a test can act while the reviewer is mid-round
 #   MOCK_FAIL_EVENT     emit Codex's error + turn.failed events with this message, exit 1
 #   MOCK_BODY_FILE      write this file's content as the review instead (verdict ignored)
+#   MOCK_MESSAGE        one more agent_message event with this text (any characters)
 set -u
 
 help_text() { # the flags codex-review checks for
@@ -115,6 +116,9 @@ body="Mock review (resume=${resume:-no}).
 VERDICT: $verdict"
 
 printf '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}\n'
+# MOCK_MESSAGE: one more agent message, any text (built with jq, so it stays valid JSON).
+[ -n "${MOCK_MESSAGE:-}" ] &&
+  jq -cn --arg t "$MOCK_MESSAGE" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
 if [ -n "$out" ] && [ -z "${MOCK_NO_OUTPUT:-}" ]; then
   if [ -n "${MOCK_BODY_FILE:-}" ]; then
     cat "$MOCK_BODY_FILE" >"$out"
