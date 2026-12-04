@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `rex-pair status [--json] [--limit N] [-- PLAN]`: one line per plan's current review:
+  the latest round or audit, its verdict or how long it has been running, and the gate's
+  own decision. A failed or timed-out round shows as such, even if it printed a verdict.
+  Read-only. ([#11](https://github.com/holtonma/rex-pair/issues/11))
+
 ## [0.1.0] - 2026-12-04
 
 The first release. rex-pair grew out of `codex-review` v5, the script from the
