@@ -1,13 +1,34 @@
 # shellcheck shell=bash
 # Reviewer adapter: OpenAI Codex CLI.
 #
-# Read-only: Codex's OS sandbox (`-s read-only`, and `sandbox_mode="read-only"` on resume).
-# The sandbox can read the whole machine, so the frozen plan outside the repo needs no
-# extra grant. Codex writes its final message to the -o file itself.
+# Read-only, except one scratch folder: Codex's OS sandbox in workspace-write mode, with
+# the scratch folder (made by round.sh, outside the plans folder, deleted after the round)
+# as its only writable root, its working folder and its TMPDIR. So the reviewer can run
+# the tests. The sandbox can read the whole machine, so the frozen plan outside the repo
+# needs no extra grant. Codex writes its final message to the -o file itself.
+#
+# Checked live with codex-cli 0.172.0 (2026-12):
+#   - only the scratch folder is writable: the repo, /tmp ($TMPDIR is excluded, then set to
+#     the scratch folder) and the plans folder are denied. writable_roots is always given,
+#     so a writable_roots in the user's ~/.codex/config.toml can't add folders.
+#   - resume works from a new scratch folder (writable_roots names it; -C isn't accepted).
+#   - `rex send` / `rex capture` are denied, so the reviewer can't drive Claude's pane.
+#   - the sandbox blocks `ps` and `sysctl`, so tests that need them can't run there.
+#   - macOS bash 3.2 makes here-document temp files outside TMPDIR, which works only
+#     when the current folder is writable: tests have to run from the scratch folder.
+# Because the working folder is the scratch folder, Codex doesn't pick up the repo's
+# AGENTS.md from it; the prompt names the repo. Accepted gap: a test process that puts
+# itself in its own process group can outlive the round's cleanup and write into the
+# scratch folder after it was removed (the leftover is under the user's TMPDIR).
 #
 # Adapter contract (every reviewer file defines these; bash 3.2, so results go in
 # globals rather than namerefs):
 #   REVIEWER_NAME, REVIEWER_READONLY (sandbox | policy)
+#   REVIEWER_SCRATCH=yes                    optional: give the reviewer a scratch folder;
+#                                           round.sh then sets SCRATCH (its real path)
+#                                           before calling reviewer_argv_* and
+#                                           reviewer_prompt_note, runs the reviewer there
+#                                           with TMPDIR=SCRATCH, and removes it afterwards
 #   reviewer_check                          die unless the CLI is usable
 #   reviewer_argv_new OUT REPO REVIEW_DIR   set REVIEWER_ARGV for a new session
 #   reviewer_argv_resume SESSION OUT REPO REVIEW_DIR
@@ -25,6 +46,8 @@
 REVIEWER_NAME=codex
 # shellcheck disable=SC2034
 REVIEWER_READONLY=sandbox
+# shellcheck disable=SC2034
+REVIEWER_SCRATCH=yes
 
 reviewer_bin() { printf '%s' "${REX_PAIR_CODEX_BIN:-codex}"; }
 
@@ -37,14 +60,31 @@ reviewer_check() {
   case "$h" in *--json*) ;; *) die "this codex has no 'exec --json'; update Codex." ;; esac
   case "$h" in *--output-last-message*) ;; *) die "this codex has no 'exec -o'; update Codex." ;; esac
   case "$r" in *--output-last-message*) ;; *) die "this codex has no 'exec resume -o'; update Codex." ;; esac
+  case "$h" in *--skip-git-repo-check*) ;; *) die "this codex has no 'exec --skip-git-repo-check'; update Codex." ;; esac
+  case "$r" in *--skip-git-repo-check*) ;; *) die "this codex has no 'exec resume --skip-git-repo-check'; update Codex." ;; esac
+}
+
+# The sandbox settings for both new and resumed sessions. writable_roots is a TOML array
+# holding just the scratch folder (a JSON string is a valid TOML string).
+codex_sandbox_config() {
+  CODEX_CONFIG=(
+    -c sandbox_workspace_write.exclude_tmpdir_env_var=true
+    -c sandbox_workspace_write.exclude_slash_tmp=true
+    -c sandbox_workspace_write.network_access=false
+    -c "sandbox_workspace_write.writable_roots=$(jq -cn --arg s "$SCRATCH" '[$s]')"
+  )
 }
 
 reviewer_argv_new() { # OUT REPO REVIEW_DIR
-  REVIEWER_ARGV=("$(reviewer_bin)" exec --json -s read-only -C "$2" -o "$1" -)
+  codex_sandbox_config
+  REVIEWER_ARGV=("$(reviewer_bin)" exec --json -s workspace-write --skip-git-repo-check -C "$SCRATCH"
+    "${CODEX_CONFIG[@]}" -o "$1" -)
 }
 
 reviewer_argv_resume() { # SESSION OUT REPO REVIEW_DIR
-  REVIEWER_ARGV=("$(reviewer_bin)" exec resume "$1" --json -c 'sandbox_mode="read-only"' -o "$2" -)
+  codex_sandbox_config
+  REVIEWER_ARGV=("$(reviewer_bin)" exec resume "$1" --json --skip-git-repo-check
+    -c 'sandbox_mode="workspace-write"' "${CODEX_CONFIG[@]}" -o "$2" -)
 }
 
 reviewer_session_id() {
@@ -59,7 +99,7 @@ reviewer_error() {
 }
 
 reviewer_prompt_note() {
-  printf '%s' "you run in a read-only sandbox: read any file and run read-only commands, such as the tests, but write nothing."
+  printf 'you run in a sandbox: read any file; you may write only in your scratch folder %s, which is your current folder and your TMPDIR, and is deleted after this round. Run tests and other commands from there, using absolute paths into the repo; tools that change into the repo and write temp files there will fail. Some tests may skip because the sandbox blocks ps; that is expected. Edit nothing else.' "$SCRATCH"
 }
 
 reviewer_view_filter() {

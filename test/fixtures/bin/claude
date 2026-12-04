@@ -33,6 +33,9 @@ if [ -n "${MOCK_LOG:-}" ]; then
     printf 'stdin_bytes=%s\n' "${#prompt}"
     printf 'env_CODEX_REVIEW=%s\n' "${CODEX_REVIEW-<unset>}"
     printf 'env_REX_PAIR=%s\n' "${REX_PAIR-<unset>}"
+    for v in TMPDIR REX_SERVER REX_BLOCK REX_SESSION REX_PAIR_SESSION REX_PAIR_PANE; do
+      printf 'env_%s=%s\n' "$v" "${!v-<unset>}"
+    done
     for a in "$@"; do printf 'arg=%s\n' "$a"; done
   } >>"$MOCK_LOG"
 fi

@@ -34,7 +34,7 @@ cmd_doctor() {
   for f in "$LIB_DIR"/reviewers/*.sh; do
     name="$(basename "$f" .sh)"
     if msg="$( (load_reviewer "$name" && reviewer_check) 2>&1)"; then
-      ro="$( (load_reviewer "$name" && printf '%s' "$REVIEWER_READONLY") 2>/dev/null)"
+      ro="$( (load_reviewer "$name" && printf '%s%s' "$REVIEWER_READONLY" "${REVIEWER_SCRATCH:+, except a scratch folder}") 2>/dev/null)"
       doc_ok "reviewer $name (read-only by $ro)"
       usable=1
     else

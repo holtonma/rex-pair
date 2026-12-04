@@ -13,6 +13,9 @@ is published.
 - `make test-unit` / `make test-integration` / `make lint`.
 - `make smoke REVIEWER=codex|claude|gemini`: a live round against a real CLI. Not in CI, so run
   it after touching an adapter.
+- In a sandbox that can write only to `$TMPDIR` (the Codex reviewer's scratch folder), run the
+  suite from there, not with `make -C`: `cd "$TMPDIR" && <repo>/scripts/lint &&
+  <repo>/.deps/bats-core/bin/bats -r <repo>/test`. Tests that need `ps` skip there.
 
 ## Code rules
 

@@ -38,7 +38,8 @@ if [ -n "${MOCK_LOG:-}" ]; then
     printf 'stdin_bytes=%s\n' "${#prompt}"
     for v in CODEX_REVIEW REX_PAIR GEMINI_CLI_HOME GEMINI_RESTRICTED_MODE NO_BROWSER \
       GEMINI_CLI_TRUST_WORKSPACE GEMINI_CLI_AUTH_OVERRIDE GOOGLE_GENAI_USE_GCA \
-      GOOGLE_GENAI_USE_VERTEXAI GEMINI_CLI_SYSTEM_SETTINGS_PATH; do
+      GOOGLE_GENAI_USE_VERTEXAI GEMINI_CLI_SYSTEM_SETTINGS_PATH \
+      TMPDIR REX_SERVER REX_BLOCK REX_SESSION REX_PAIR_SESSION REX_PAIR_PANE; do
       printf 'env_%s=%s\n' "$v" "${!v-<unset>}"
     done
     for a in "$@"; do printf 'arg=%s\n' "$a"; done

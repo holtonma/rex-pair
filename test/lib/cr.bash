@@ -23,7 +23,8 @@ cr_setup() {
   unset CODEX_REVIEW CODEX_REVIEW_SESSION CODEX_REVIEW_PANE CODEX_REVIEW_REPO \
     CODEX_REVIEW_PLANS CODEX_REVIEW_INSTRUCTIONS CODEX_REVIEW_TIMEOUT CODEX_REVIEW_CODEX \
     REX_PAIR REX_PAIR_SESSION REX_PAIR_PANE REX_PAIR_REPO REX_PAIR_REVIEWER \
-    REX_PAIR_PLANS REX_PAIR_TIMEOUT REX_PAIR_RUBRIC REX_PAIR_CODEX_BIN \
+    REX_SERVER REX_BLOCK REX_SESSION \
+    REX_PAIR_PLANS REX_PAIR_TIMEOUT REX_PAIR_RUBRIC REX_PAIR_CODEX_BIN REX_PAIR_CLAUDE_BIN \
     REX_PAIR_TEST_PAUSE REX_PAIR_TEST_PAUSE_DIR \
     REX_PAIR_GEMINI_BIN REX_PAIR_GEMINI_MODEL REX_PAIR_ALLOW_UNSANDBOXED \
     REX_PAIR_TEST_GEMINI_SYSDIR GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI \
@@ -47,11 +48,18 @@ cr_setup() {
   git -C "$TREPO" add file.txt
   git -C "$TREPO" commit -q -m init
 
+  # The reviewer's scratch folders go here, where tests can see them.
+  TTMP="$BATS_TEST_TMPDIR/tmp"
+  mkdir -p "$TTMP"
+  TTMP="$(cd -P "$TTMP" && pwd -P)"
+  export TMPDIR="$TTMP"
+
   MOCK_LOG="$BATS_TEST_TMPDIR/mock.log"
   export MOCK_LOG
   export REX_PAIR_PLANS="$PLANS"
   export REX_PAIR_CODEX_BIN="$REPO_ROOT/test/fixtures/bin/codex"
-  # Never the real gemini on PATH (doctor checks every reviewer).
+  # Never a real reviewer CLI from PATH, whichever reviewer a test picks.
+  export REX_PAIR_CLAUDE_BIN="$REPO_ROOT/test/fixtures/bin/claude"
   export REX_PAIR_GEMINI_BIN="$REPO_ROOT/test/fixtures/bin/gemini"
   export REX_PAIR_REPO="$TREPO"
 }

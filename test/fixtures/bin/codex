@@ -2,7 +2,8 @@
 # A stand-in for the Codex CLI. It behaves like `codex exec` and `codex exec resume`
 # closely enough for the review runner, and is driven entirely by MOCK_* variables:
 #
-#   MOCK_LOG            append one record per call: argv (one per line), cwd, stdin size
+#   MOCK_LOG            append one record per call: argv (one per line), cwd, stdin size,
+#                       and some environment variables (env_NAME=value, or <unset>)
 #   MOCK_VERDICT        SHIP | HOLD | none (no verdict line)          default SHIP
 #   MOCK_EXIT           exit status                                     default 0
 #   MOCK_SLEEP          seconds to "think" before answering             default 0
@@ -19,7 +20,7 @@
 set -u
 
 help_text() { # the flags codex-review checks for
-  local flags="--json --output-last-message -o --sandbox -s -C --cd"
+  local flags="--json --output-last-message -o --sandbox -s -C --cd --skip-git-repo-check"
   [ -n "${MOCK_HELP_MISSING:-}" ] && flags="$(printf '%s' "$flags" | sed "s/${MOCK_HELP_MISSING}//g")"
   printf 'Usage: codex exec [OPTIONS] [PROMPT]\n%s\n' "$flags"
 }
@@ -66,6 +67,9 @@ if [ -n "${MOCK_LOG:-}" ]; then
     printf 'stdin_bytes=%s\n' "${#prompt}"
     printf 'env_CODEX_REVIEW=%s\n' "${CODEX_REVIEW-<unset>}"
     printf 'env_REX_PAIR=%s\n' "${REX_PAIR-<unset>}"
+    for v in TMPDIR REX_SERVER REX_BLOCK REX_SESSION REX_PAIR_SESSION REX_PAIR_PANE; do
+      printf 'env_%s=%s\n' "$v" "${!v-<unset>}"
+    done
     for a in "$@"; do printf 'arg=%s\n' "$a"; done
   } >>"$MOCK_LOG"
 fi
