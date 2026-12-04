@@ -9,7 +9,7 @@
 
 RD="" PRE="" N="" KIND="" STATUS_FINAL="" PGID="" PGID_START="" VIEW_PID="" WATCH_PID=""
 STARTED="" HEAD="" DIRTY="" PLAN_SHA="" REPO="" BASE="" BASE_COMMIT="" REVIEWER_ERROR=""
-SCRATCH="" SCRATCH_LEFT=""
+SCRATCH="" SCRATCH_LEFT="" START_EPOCH=""
 
 git_head() { git -C "$1" rev-parse HEAD 2>/dev/null || printf 'none'; }
 git_dirty() {
@@ -52,6 +52,7 @@ write_status() { # outcome verdict exit_code
 }
 
 on_exit() {
+  local early=""
   end_helper "$WATCH_PID"
   end_helper "$VIEW_PID"
   if [ -n "$PRE" ] && [ -z "$STATUS_FINAL" ]; then
@@ -59,8 +60,13 @@ on_exit() {
     scratch_cleanup
     rm -f "$PRE.review.md.tmp"
     write_status failed "" "" 2>/dev/null
+    early=1
   fi
   drop_lock
+  # Display only, after the cleanup and in a subshell: it can never skip either.
+  if [ -n "$early" ]; then
+    (print_banner failed "" "$KIND" "$N" "$(($(date +%s) - ${START_EPOCH:-0}))" "$REVIEWER_ERROR" "$PRE.review.md") 2>/dev/null || true
+  fi
 }
 on_signal() { exit 130; }
 
@@ -161,13 +167,16 @@ run_round() { # RUN [round|diff] [BASE-REF]
   N="$n"
   PRE="$RD/$KIND-$N"
   STARTED="$(now)"
+  START_EPOCH="$(date +%s)"
   HEAD="$(git_head "$REPO")"
   DIRTY="$(git_dirty "$REPO")"
   cp "$REAL" "$PRE.plan.md" || die "cannot copy the plan."
   PLAN_SHA="$(sha_file "$PRE.plan.md")"
+  style_init
   trap on_exit EXIT
   trap on_signal INT TERM HUP
   write_status running "" ""
+  print_header "$KIND" "$N" "$1" "$REVIEWER_NAME" "$(basename "$REAL")" "$BASE_COMMIT"
   # The round exists now: from here a failure shows in its status, not as a failed start.
   # shellcheck disable=SC2034 # read by die (wait.sh)
   ATTEMPT_FILE=""
@@ -223,7 +232,7 @@ run_round() { # RUN [round|diff] [BASE-REF]
   # A readable view of what the reviewer is doing, reading the events file on its own.
   # Both helpers also end themselves if this runner dies without cleaning up (kill -9).
   local me=$$ filter
-  filter="$(reviewer_view_filter)"
+  filter="$(view_program "$(reviewer_view_filter)")"
   set -m
   (
     (
@@ -291,6 +300,8 @@ run_round() { # RUN [round|diff] [BASE-REF]
   write_status "$outcome" "$verdict" "$code"
   STATUS_FINAL=1
   drop_lock
-  printf '\nrex-pair: %s %s %s%s\n  review: %s\n' "$KIND" "$N" "$outcome" "${verdict:+, VERDICT: $verdict}" "$PRE.review.md"
+  local err="$REVIEWER_ERROR"
+  [ -n "$err" ] || err="$(awk 'NF { l = $0 } END { print l }' "$PRE.stderr.txt" 2>/dev/null)"
+  print_banner "$outcome" "$verdict" "$KIND" "$N" "$(($(date +%s) - START_EPOCH))" "$err" "$PRE.review.md"
   [ "$outcome" = ok ]
 }

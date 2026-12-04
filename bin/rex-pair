@@ -33,6 +33,8 @@ unset _p _t
 . "$LIB_DIR/plan.sh"
 # shellcheck source=../lib/rex-pair/proc.sh
 . "$LIB_DIR/proc.sh"
+# shellcheck source=../lib/rex-pair/view.sh
+. "$LIB_DIR/view.sh"
 # shellcheck source=../lib/rex-pair/round.sh
 . "$LIB_DIR/round.sh"
 # shellcheck source=../lib/rex-pair/gate.sh
@@ -121,6 +123,8 @@ Environment:
   REX_PAIR_CLAUDE_MODEL  model for the claude reviewer (default: Claude Code's default)
   REX_PAIR_GEMINI_BIN    the gemini command, for the gemini reviewer (default gemini)
   REX_PAIR_GEMINI_MODEL  model for the gemini reviewer (default: Gemini CLI's default)
+  REX_PAIR_COLOR         colors in the review pane: auto (on a terminal), always, never;
+                         NO_COLOR turns them off either way
   REX_PAIR_ALLOW_UNSANDBOXED=1  allow the experimental gemini reviewer (needs GEMINI_API_KEY)
 EOF
 }
@@ -184,7 +188,7 @@ cmd_review() {
     printf '%s\n' "$run" | publish "$PLANDIR/current"
     # A skip from before any review ends once a review exists, even if its state is lost later.
     rm -f "$PLANDIR"/skip-*
-    printf 'rex-pair: review %s of %s (reviewer: %s)\n  files: %s\n' "$run" "$REAL" "$reviewer" "$PLANDIR/runs/$run"
+    printf 'rex-pair: review %s of %s (reviewer: %s)\n  files: %s\n' "$run" "$(clean_text "$REAL")" "$reviewer" "$PLANDIR/runs/$run"
     run_round "$run" round
     return
   fi

@@ -11,6 +11,15 @@ All notable changes to this project are documented here. The format follows
   the latest round or audit, its verdict or how long it has been running, and the gate's
   own decision. A failed or timed-out round shows as such, even if it printed a verdict.
   Read-only. ([#11](https://github.com/holtonma/rex-pair/issues/11))
+- The review pane shows a header when a round starts (round or audit, reviewer, plan, run)
+  and a banner when it ends: SHIP, HOLD with its number of findings, or FAILED, TIMEOUT
+  or INVALID with the error. Colors only on a terminal; `REX_PAIR_COLOR` and `NO_COLOR`
+  control them. ([#13](https://github.com/holtonma/rex-pair/issues/13))
+
+### Changed
+- Nothing from a reviewer or a file reaches the terminal raw: the live view, the startup
+  line, the banner and `rex-pair:` error messages drop control characters (escape codes,
+  carriage returns), keeping line breaks.
 
 ## [0.1.0] - 2026-12-04
 

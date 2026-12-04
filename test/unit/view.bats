@@ -1,0 +1,80 @@
+#!/usr/bin/env bats
+# The review pane's display helpers (lib/rex-pair/view.sh) and die's sanitizing.
+
+load '../helpers'
+
+setup() {
+  # shellcheck source=../../lib/rex-pair/common.sh
+  . "$REPO_ROOT/lib/rex-pair/common.sh"
+  # shellcheck source=../../lib/rex-pair/view.sh
+  . "$REPO_ROOT/lib/rex-pair/view.sh"
+}
+
+@test "count_findings: top-level severity lines with a separator, and nothing else" {
+  f="$BATS_TEST_TMPDIR/review.md"
+  cat >"$f" <<'MD'
+Intro text mentioning High risk in passing.
+1. **Medium — Something.**
+### 1. Medium: from the Claude reviewer
+### 3. Low/Medium: mixed severity
+- **High**: bulleted bold
+2. low: lower case
+- High-level: not a finding
+  - Low risk because it is nested
+Highlight: not a finding
+- **Finding 1 — Resolved:** an earlier finding
+   1. **High — indented, so not counted**
+
+VERDICT: HOLD
+MD
+  run count_findings "$f"
+  assert_output 5
+  run count_findings "$BATS_TEST_TMPDIR/missing.md"
+  assert_output 0
+  printf 'nothing here\n' >"$f"
+  run count_findings "$f"
+  assert_output 0
+}
+
+@test "fmt_secs: seconds, minutes, hours" {
+  run fmt_secs 0
+  assert_output 0s
+  run fmt_secs 59
+  assert_output 59s
+  run fmt_secs 61
+  assert_output 1m01s
+  run fmt_secs 3600
+  assert_output 1h00m
+  run fmt_secs 3725
+  assert_output 1h02m
+  run fmt_secs x
+  assert_output 0s
+}
+
+@test "view_program: every adapter's live view drops ESC and CR, and keeps line breaks" {
+  msg="BEFORE"$'\033'"[2J"$'\033'"[31m"$'\r'"MID"$'\n'"AFTER"
+  for name in codex claude gemini; do
+    case "$name" in
+      codex) ev="$(jq -cn --arg t "$msg" '{type: "item.completed", item: {type: "agent_message", text: $t}}')" ;;
+      claude) ev="$(jq -cn --arg t "$msg" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}')" ;;
+      gemini) ev="$(jq -cn --arg t "$msg" '{type: "message", role: "assistant", content: $t}')" ;;
+    esac
+    # shellcheck disable=SC2016 # expanded by the inner bash, from its arguments
+    prog="$(bash -c 'die() { exit 2; }; . "$1"; reviewer_view_filter' _ "$REPO_ROOT/lib/rex-pair/reviewers/$name.sh")"
+    run jq -R -r "fromjson? | select(type == \"object\") | $(view_program "$prog")" <<<"$ev"
+    assert_success
+    [[ "$output" != *$'\033'* ]] || fail "$name: ESC reached the pane"
+    [[ "$output" != *$'\r'* ]] || fail "$name: CR reached the pane"
+    assert_equal "${lines[0]}" "BEFORE[2J[31mMID"
+    assert_equal "${lines[1]}" "AFTER"
+  done
+}
+
+@test "die: no control characters reach the pane, but a newline does" {
+  run bash -c '. "$1/lib/rex-pair/common.sh"; die "$(printf "bad\033[2J\rpath\nnext")"' _ "$REPO_ROOT"
+  assert_equal "$status" 2
+  [[ "$output" != *$'\033'* ]] || fail "ESC in die output"
+  [[ "$output" != *$'\r'* ]] || fail "CR in die output"
+  assert_line --index 0 'rex-pair: bad[2Jpath'
+  assert_line --index 1 'next'
+}

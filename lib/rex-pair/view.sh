@@ -1,0 +1,134 @@
+# shellcheck shell=bash
+# Sourced by bin/rex-pair. What the review pane shows around a round: a header when it
+# starts and a verdict banner when it ends, plus the sanitizing of everything that came
+# from a file or a reviewer. Display only: nothing here is read back by rex-pair.
+#
+# Colors only on a TTY (REX_PAIR_COLOR=always|never|auto overrides that), never with
+# NO_COLOR set or TERM=dumb. Escape codes come only from the literals in style_init.
+
+# Defaults, so a banner printed before style_init (an early exit) can't trip set -u.
+C_SHIP="" C_HOLD="" C_BAD="" C_HEAD="" C_RESET="" RULE_CH="=" SEP="-" WIDTH=80
+
+style_init() {
+  local color=0 loc w=""
+  case "${REX_PAIR_COLOR:-auto}" in
+    always) color=1 ;;
+    never) color=0 ;;
+    *) [ -t 1 ] && color=1 ;;
+  esac
+  [ -n "${NO_COLOR:-}" ] && color=0
+  [ "${TERM:-}" = dumb ] && color=0
+  if [ "$color" = 1 ]; then
+    C_SHIP=$'\033[1;32m' C_HOLD=$'\033[1;33m' C_BAD=$'\033[1;31m' C_HEAD=$'\033[2;36m'
+    C_RESET=$'\033[0m'
+  else
+    C_SHIP="" C_HOLD="" C_BAD="" C_HEAD="" C_RESET=""
+  fi
+  loc="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
+  case "$loc" in
+    *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) RULE_CH='━' SEP='·' ;;
+    *) RULE_CH='=' SEP='-' ;;
+  esac
+  # The pane's shell doesn't export COLUMNS, so ask the terminal first. A size of 0 (a
+  # pty whose size was never set) counts as unknown.
+  [ -t 1 ] && w="$(stty size </dev/tty 2>/dev/null | awk '{ print $2 }')"
+  case "$w" in '' | *[!0-9]* | 0) w="${COLUMNS:-}" ;; esac
+  case "$w" in '' | *[!0-9]* | 0) w=80 ;; esac
+  [ "${#w}" -le 4 ] || w=200
+  [ "$w" -lt 40 ] && w=40
+  [ "$w" -gt 200 ] && w=200
+  WIDTH="$w"
+}
+
+# Text from a file or a reviewer, without control characters (bytes 0-31 and 127). In the
+# C locale tr never fails on invalid UTF-8, and UTF-8 text passes through unchanged.
+clean_text() { printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]'; }
+
+# The jq program for the live view: the adapter's filter, with every control character
+# except newline and tab removed from what it prints. Printed with %s: in a printf format
+# string, newer bash would turn the \u escapes into real characters.
+view_program() { # FILTER
+  printf '%s' "($1)"
+  printf '%s' ' | tostring | gsub("[\u0000-\u0008\u000b-\u001f\u007f]"; "")'
+}
+
+# How many findings a review lists: top-level lines that start with a severity followed
+# by a separator. A best-effort hint for the banner; the review file is the record.
+count_findings() { # REVIEW.md
+  [ -f "$1" ] || {
+    printf '0'
+    return 0
+  }
+  LC_ALL=C grep -Eic '^(#+[[:space:]]+)?(([0-9]+[.)]|[-*])[[:space:]]+)?(\*\*)?(high|medium|low)([[:space:]]*(:|/|\)|\]|\*|—|–)|[[:space:]]+-[[:space:]])' "$1" ||
+    true
+}
+
+fmt_secs() { # SECONDS
+  local s="${1:-0}"
+  case "$s" in '' | *[!0-9]*) s=0 ;; esac
+  if [ "$s" -lt 60 ]; then
+    printf '%ss' "$s"
+  elif [ "$s" -lt 3600 ]; then
+    printf '%dm%02ds' $((s / 60)) $((s % 60))
+  else
+    printf '%dh%02dm' $((s / 3600)) $((s % 3600 / 60))
+  fi
+}
+
+# "━━━ TEXT ━━━…", one column narrower than the terminal so it never wraps. TEXT is built
+# only from fixed words and numbers, so its length is its width.
+rule_line() { # TEXT
+  local line n
+  line="$RULE_CH$RULE_CH$RULE_CH $1 "
+  n=$((WIDTH - 1 - ${#line}))
+  [ "$n" -ge 3 ] || n=3
+  while [ "$n" -gt 0 ]; do
+    line="$line$RULE_CH"
+    n=$((n - 1))
+  done
+  printf '%s' "$line"
+}
+
+kind_word() { if [ "$1" = diff ]; then printf audit; else printf round; fi; }
+
+print_header() { # KIND N RUN REVIEWER PLAN-NAME [BASE]
+  printf '\n%s%s%s\n' "$C_HEAD" "$(rule_line "rex-pair $SEP $(kind_word "$1") $2 $SEP $(clean_text "$4")")" "$C_RESET"
+  printf '    plan    %s\n' "$(clean_text "$5")"
+  printf '    run     %s    started %s\n' "$(clean_text "$3")" "$(date +%H:%M:%S)"
+  [ -n "${6:-}" ] && printf '    base    %s\n' "$(clean_text "$6" | cut -c 1-12)"
+  return 0
+}
+
+print_banner() { # OUTCOME VERDICT KIND N SECS ERROR REVIEW-PATH
+  local outcome="$1" verdict="$2" what label color text k err
+  what="$(kind_word "$3") $4"
+  if [ "$outcome" = ok ] && [ "$verdict" = SHIP ]; then
+    label=SHIP color="$C_SHIP"
+    text="SHIP $SEP $what $SEP $(fmt_secs "$5")"
+  elif [ "$outcome" = ok ] && [ "$verdict" = HOLD ]; then
+    label=HOLD color="$C_HOLD"
+    k="$(count_findings "$7")"
+    text="HOLD $SEP $what"
+    case "$k" in '' | 0 | *[!0-9]*) ;; 1) text="$text $SEP 1 finding" ;; *) text="$text $SEP $k findings" ;; esac
+    text="$text $SEP $(fmt_secs "$5")"
+  else
+    case "$outcome" in
+      timeout) label=TIMEOUT ;;
+      invalid) label=INVALID ;;
+      abandoned) label=ABANDONED ;;
+      *) label=FAILED ;;
+    esac
+    color="$C_BAD"
+    case "$verdict" in SHIP | HOLD) label="$label (said $verdict)" ;; esac
+    text="$label $SEP $what $SEP $(fmt_secs "$5")"
+  fi
+  printf '\n%s%s%s\n' "$color" "$(rule_line "$text")" "$C_RESET"
+  if [ "$label" != SHIP ] && [ "$label" != HOLD ]; then
+    err="$(printf '%s' "$6" | head -c 200)"
+    err="$(clean_text "$err")"
+    [ -n "$err" ] || err="stopped before the review finished"
+    printf '    error   %s\n' "$err"
+  fi
+  [ -f "$7" ] && printf '    review  %s\n' "$7"
+  return 0
+}
