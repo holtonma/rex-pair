@@ -4,7 +4,7 @@
 # Works with bash 3.2 (macOS) and later, and on Linux. Needs jq and shasum or sha256sum.
 set -u
 
-REX_PAIR_VERSION=0.1.0
+REX_PAIR_VERSION=0.2.0-dev
 
 # ---- Where am I ------------------------------------------------------------------------
 # REX_PAIR_SELF is how this command was reached (kept as-is, so a ~/.local/bin link stays
@@ -43,6 +43,8 @@ unset _p _t
 . "$LIB_DIR/wait.sh"
 # shellcheck source=../lib/rex-pair/open.sh
 . "$LIB_DIR/open.sh"
+# shellcheck source=../lib/rex-pair/status.sh
+. "$LIB_DIR/status.sh"
 # shellcheck source=../lib/rex-pair/doctor.sh
 . "$LIB_DIR/doctor.sh"
 
@@ -78,6 +80,8 @@ Usage:
   rex-pair open [REPO] [--reviewer NAME] [-- CLAUDE-ARGS...]
                                               a Rex session: Claude left, review pane right
   rex-pair doctor                             check the install; say how to fix problems
+  rex-pair status [--json] [--limit N] [-- PLAN]
+                                              what each review is doing, and the gate's decision
   rex-pair install [--dry-run] [--migrate-legacy-zsh] | uninstall
                                               add or remove the hook and the CLAUDE.md rule
 
@@ -307,6 +311,7 @@ main() {
     open) cmd_open "$@" ;;
     wait) cmd_wait "$@" ;;
     next) cmd_next "$@" ;;
+    status) cmd_status "$@" ;;
     doctor) cmd_doctor ;;
     uninstall) do_uninstall ;;
     -h | --help | help) usage ;;

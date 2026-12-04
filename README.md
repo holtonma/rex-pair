@@ -75,6 +75,10 @@ rounds. You watch the review happen in the right pane.
 
 Sessions you start with plain `claude` are not affected.
 
+`rex-pair status` shows what each review is doing: its latest round or audit, the verdict
+or how long it has been running, and whether the gate would open now (`--json` for
+scripts).
+
 ### What Claude does
 
 `install` adds a rule to `~/.claude/CLAUDE.md`. In a `rex-pair open` session it tells Claude
@@ -95,6 +99,7 @@ isn't documented; if your version doesn't show it, the table below still applies
 | Let a plan through without SHIP (also before any review) | `rex-pair skip -- PLAN.md`, in a terminal |
 | A crashed review left a lock or a reviewer behind | `rex-pair stop -- PLAN.md` |
 | End a review that is still running | `rex-pair stop --force -- PLAN.md` |
+| How do my reviews stand? | `rex-pair status` (or `rex-pair status -- PLAN.md`) |
 | What would the gate decide? | `rex-pair check -- PLAN.md` |
 | ...and does it lock again if the plan is edited? (changes nothing) | `rex-pair check --dry-run -- PLAN.md` |
 | Where are this plan's reviews? | `rex-pair dir -- PLAN.md` |
