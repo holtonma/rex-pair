@@ -106,13 +106,14 @@ count_findings() { # REVIEW.md
     printf '0'
     return 0
   }
-  LC_ALL=C grep -Eic "$FINDING_RE" "$1" || true
+  LC_ALL=C grep -aEic "$FINDING_RE" "$1" || true
 }
 
 # The lines count_findings counts, as they are (untrusted text: the caller cleans them).
+# -a in both: a NUL byte must not turn the lines into grep's "Binary file ... matches".
 finding_headlines() { # REVIEW.md
   [ -f "$1" ] || return 0
-  LC_ALL=C grep -Ei "$FINDING_RE" "$1" || true
+  LC_ALL=C grep -aEi "$FINDING_RE" "$1" || true
 }
 
 fmt_secs() { # SECONDS

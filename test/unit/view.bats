@@ -177,3 +177,14 @@ MD
   run finding_headlines "$BATS_TEST_TMPDIR/missing.md"
   assert_output ''
 }
+
+@test "count_findings and finding_headlines: a NUL byte doesn't make the file binary" {
+  f="$BATS_TEST_TMPDIR/review.md"
+  printf '1. **High — one**\n\000\n2. **Low — two**\n' >"$f"
+  run count_findings "$f"
+  assert_output 2
+  run finding_headlines "$f"
+  refute_output --partial 'Binary file'
+  assert_line --index 0 '1. **High — one**'
+  assert_line --index 1 '2. **Low — two**'
+}

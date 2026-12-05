@@ -16,9 +16,11 @@ SUMMARY_MAX=20
 SUMMARY_JQ_DEFS='
 def name: if type == "string" and test("^[a-z0-9-]{1,32}$") then . else "?" end;
 def commit: if type == "string" and test("^[0-9a-f]{7,64}$") then .[0:12] else null end;
-def headline:
+def clean:
   gsub("\t"; " ")
-  | gsub("[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"; "")
+  | gsub("[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"; "");
+def headline:
+  clean
   | sub("^#+\\s+"; "")
   | [splits("`")] | to_entries | map(if .key % 2 == 0 then .value | gsub("\\*\\*"; "") else .value end)
   | join("`")
@@ -80,7 +82,7 @@ summary_record() { # RUNDIR RUN
     --slurpfile rj "$rd/run.json" "$SUMMARY_JQ_DEFS"'
     . as $items | ($rj[0] // {}) as $r |
     ($r.switches | if type == "array" then map(select(type == "object")) else [] end) as $sw |
-    {plan: $plan, run: $run, base: ($r.base | commit),
+    {plan: ($plan | clean), run: $run, base: ($r.base | commit),
      reviewers: ([{name: (if ($sw | length) > 0 then $sw[0].from else $r.reviewer end | name),
                    from: null, reason: null}]
                  + ($sw | map({name: (.to | name),

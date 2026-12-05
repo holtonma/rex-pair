@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # rex-pair summary: one review's rounds and audits as Markdown for a PR, or as JSON.
 # Read-only. Review text is untrusted: headlines come out only as inline code spans.
-# shellcheck disable=SC2016,SC2030,SC2031 # backticks in single quotes are Markdown, not shell
+# shellcheck disable=SC2016,SC2030,SC2031,SC2153 # PLANS comes from cr_setup; backticks in single quotes are Markdown, not shell
 
 load '../helpers'
 load '../lib/cr'
@@ -175,4 +175,16 @@ sjson() { "$CR" summary --json -- "$PLAN"; }
   cr_summary --json
   assert_success
   assert_equal "$(snap)" "$before"
+}
+
+@test "summary: a hostile plan name is cleaned before it is quoted" {
+  PLAN="$PLANS/$(printf 'evil\033[2J\342\200\256x')-plan.md"
+  printf '# Plan\n' >"$PLAN"
+  MOCK_VERDICT=SHIP cr_start rev-sum-0012
+  cr_summary
+  assert_success
+  [[ "$output" != *$'\033'* ]] || fail "ESC reached the output"
+  [[ "$output" != *"$(printf '\342\200\256')"* ]] || fail "a bidi override reached the output"
+  assert_output --partial 'Review `rev-sum-0012` of `evil[2Jx-plan.md`'
+  assert_equal "$(sjson | jq -r .plan)" 'evil[2Jx-plan.md'
 }
