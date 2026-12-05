@@ -67,7 +67,12 @@ release tag first (`git checkout v0.1.0`); see
 rex-pair open ~/code/my-app                     # Codex reviews
 rex-pair open ~/code/my-app --reviewer claude   # Claude reviews
 rex-pair open . -- --model opus                 # arguments after -- go to claude
+rex-pair open ~/code/my-app --name my-app-login # name the session after the task
 ```
+
+`--name` labels the Rex session and names Claude's session (`claude --name`), so several
+sessions on one repo are easy to tell apart. It takes 1-64 characters from `a-z`, `0-9` and
+`-` (uppercase is lowercased); without it, the session is named after the folder.
 
 Then work as usual: ask Claude for a plan (plan mode, Shift+Tab). Before leaving plan mode,
 Claude sends the plan to the right pane, waits for the verdict and revises on HOLD, up to 4

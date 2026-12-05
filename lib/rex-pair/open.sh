@@ -10,15 +10,21 @@
 # The codex-review (v5) variables: removed from both panes.
 LEGACY_ENV_UNSET=(-u CODEX_REVIEW -u CODEX_REVIEW_SESSION -u CODEX_REVIEW_PANE -u CODEX_REVIEW_REPO)
 
-cmd_open() { # [REPO] [--reviewer NAME] [--greenlight [--fallback NAME|none] [--max N]] [-- CLAUDE-ARGS...]
+cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback NAME|none] [--max N]] [-- CLAUDE-ARGS...]
   local repo="" reviewer="${REX_PAIR_REVIEWER:-codex}"
-  local claude_args=() green=0 fallback="" max=""
+  local claude_args=() green=0 fallback="" max="" sname="" has_sname=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --reviewer)
         [ $# -ge 2 ] || die "--reviewer needs a name: $(available_reviewers)."
         shift
         reviewer="$1"
+        ;;
+      --name)
+        [ $# -ge 2 ] || die "--name needs a session name, e.g. --name myrepo-feature."
+        shift
+        sname="$1"
+        has_sname=1
         ;;
       --greenlight) green=1 ;;
       --fallback)
@@ -48,6 +54,11 @@ cmd_open() { # [REPO] [--reviewer NAME] [--greenlight [--fallback NAME|none] [--
   command -v rex >/dev/null 2>&1 || die "the rex command is not on PATH. Install Rex first: https://www.superlogical.com/rex"
   load_reviewer "$reviewer"
   reviewer_check
+  if [ "$has_sname" = 1 ]; then
+    session_name_check "$sname"
+    claude_name_clash ${claude_args[@]+"${claude_args[@]}"}
+    claude_args=(--name "$OPEN_NAME" ${claude_args[@]+"${claude_args[@]}"})
+  fi
   local greenenv=()
   if [ "$green" = 1 ]; then
     greenlight_setup "$reviewer" "$fallback" "$max"
@@ -63,6 +74,7 @@ cmd_open() { # [REPO] [--reviewer NAME] [--greenlight [--fallback NAME|none] [--
 
   local out sid rb name paneenv=()
   name="$(basename "$repo")"
+  [ "$has_sname" = 1 ] && name="$OPEN_NAME"
   # Passed on to the review pane when set here, where rounds run (REX_PAIR_NOTIFY=1 rex-pair open).
   [ -n "${REX_PAIR_NOTIFY+set}" ] && paneenv=("REX_PAIR_NOTIFY=$REX_PAIR_NOTIFY")
   out="$(rex new "$name" -c "$repo" --window review --interactive --json -- \
@@ -131,5 +143,32 @@ greenlight_mode_check() { # CLAUDE-ARGS...
         ;;
     esac
     shift
+  done
+}
+
+# The session name for Rex and Claude: lowercased, then 1-64 of a-z, 0-9 and -, not
+# starting with - (rex new would read it as a flag). Sets OPEN_NAME.
+OPEN_NAME=""
+session_name_check() { # NAME
+  local n
+  # The x keeps a trailing newline from being dropped by $(...), so it is refused.
+  n="$(printf '%sx' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+  n="${n%x}"
+  # Bytes, under the C locale: a non-ASCII letter never counts as a-z.
+  if [ "$(printf '%s' "$n" | LC_ALL=C wc -c | tr -d ' ')" -gt 64 ] ||
+    ! printf '%s' "$n" | LC_ALL=C grep -Eqx '[a-z0-9][a-z0-9-]*' ||
+    [ "$(printf '%s' "$n" | wc -l | tr -d ' ')" != 0 ]; then
+    die "--name must be 1-64 characters from a-z, 0-9 and -, not starting with -: $1"
+  fi
+  OPEN_NAME="$n"
+}
+
+# open --name names Claude's session too, so a name among the Claude args would differ.
+claude_name_clash() { # CLAUDE-ARGS...
+  local a
+  for a in "$@"; do
+    case "$a" in
+      -n | --name | --name=*) die "give the session name once, with open --name (not $a after --)." ;;
+    esac
   done
 }

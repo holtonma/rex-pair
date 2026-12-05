@@ -147,3 +147,66 @@ rex_call() {
   assert_failure
   assert_output --partial "rex command is not on PATH"
 }
+
+# The split argv from the last "claude" (the command, not the pane label), joined with |.
+claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude" { k = NR } END { for (i = k; i <= NR; i++) printf "%s|", a[i] }'; }
+
+# ---- --name ---------------------------------------------------------------------------
+
+@test "open --name: labels the Rex session and names Claude's session, before the user's args" {
+  run "$CR" open "$TREPO" --name golfmajors-siteindexing -- "do the thing"
+  assert_success
+  assert_output --partial "Rex session golfmajors-siteindexing:"
+  run rex_call new
+  assert_line --index 1 golfmajors-siteindexing
+  refute_line "$(basename "$TREPO")"
+  run rex_call split
+  assert_equal "$(claude_argv)" 'claude|--name|golfmajors-siteindexing|do the thing|'
+}
+
+@test "open --name: uppercase is lowercased in both places" {
+  run "$CR" open "$TREPO" --name Golfmajors-SiteIndexing
+  assert_success
+  run rex_call new
+  assert_line --index 1 golfmajors-siteindexing
+  run rex_call split
+  assert_line golfmajors-siteindexing
+  refute_line Golfmajors-SiteIndexing
+}
+
+@test "open --name: bad names are refused before rex; 64 characters is fine" {
+  long64="$(printf '%064d' 0 | tr 0 a)"
+  for n in '' -x 'a b' a_b é "${long64}b" $'a\n' $'\na'; do
+    run "$CR" open "$TREPO" --name "$n"
+    assert_failure
+    assert_output --partial '--name must be 1-64 characters'
+  done
+  run "$CR" open "$TREPO" --name
+  assert_failure
+  assert [ ! -e "$MOCK_LOG" ]
+  run "$CR" open "$TREPO" --name "$long64"
+  assert_success
+}
+
+@test "open --name: a name among the Claude args is refused; without --name it passes through" {
+  for a in "--name y" "-n y" "--name=y"; do
+    # shellcheck disable=SC2086
+    run "$CR" open "$TREPO" --name x -- $a
+    assert_failure
+    assert_output --partial 'give the session name once'
+  done
+  assert [ ! -e "$MOCK_LOG" ]
+  run "$CR" open "$TREPO" -- --name y
+  assert_success
+  run rex_call split
+  assert_equal "$(claude_argv)" 'claude|--name|y|'
+}
+
+@test "open without --name: the folder name, and no --name for Claude" {
+  run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line --index 1 "$(basename "$TREPO")"
+  run rex_call split
+  refute_line --name
+}
