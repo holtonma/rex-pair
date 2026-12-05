@@ -10,15 +10,26 @@
 # The codex-review (v5) variables: removed from both panes.
 LEGACY_ENV_UNSET=(-u CODEX_REVIEW -u CODEX_REVIEW_SESSION -u CODEX_REVIEW_PANE -u CODEX_REVIEW_REPO)
 
-cmd_open() { # [REPO] [--reviewer NAME] [-- CLAUDE-ARGS...]
+cmd_open() { # [REPO] [--reviewer NAME] [--greenlight [--fallback NAME|none] [--max N]] [-- CLAUDE-ARGS...]
   local repo="" reviewer="${REX_PAIR_REVIEWER:-codex}"
-  local claude_args=()
+  local claude_args=() green=0 fallback="" max=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --reviewer)
         [ $# -ge 2 ] || die "--reviewer needs a name: $(available_reviewers)."
         shift
         reviewer="$1"
+        ;;
+      --greenlight) green=1 ;;
+      --fallback)
+        [ $# -ge 2 ] || die "--fallback needs a reviewer name or none."
+        shift
+        fallback="$1"
+        ;;
+      --max)
+        [ $# -ge 2 ] || die "--max needs a number of issues (1-20)."
+        shift
+        max="$1"
         ;;
       --)
         shift
@@ -37,6 +48,17 @@ cmd_open() { # [REPO] [--reviewer NAME] [-- CLAUDE-ARGS...]
   command -v rex >/dev/null 2>&1 || die "the rex command is not on PATH. Install Rex first: https://www.superlogical.com/rex"
   load_reviewer "$reviewer"
   reviewer_check
+  local greenenv=()
+  if [ "$green" = 1 ]; then
+    greenlight_setup "$reviewer" "$fallback" "$max"
+    greenenv=(REX_PAIR_GREENLIGHT=1 "REX_PAIR_FALLBACK=$GL_FALLBACK" "REX_PAIR_GREENLIGHT_MAX=$GL_MAX")
+    # Unattended plan approval needs auto mode for the other tools, never a bypass.
+    greenlight_mode_check ${claude_args[@]+"${claude_args[@]}"}
+    [ "$GL_HAS_MODE" = 1 ] || claude_args=(--permission-mode auto ${claude_args[@]+"${claude_args[@]}"})
+  else
+    [ -z "$fallback" ] || die "--fallback only works with --greenlight."
+    [ -z "$max" ] || die "--max only works with --greenlight."
+  fi
   repo="$(cd -P "${repo:-.}" 2>/dev/null && pwd -P)" || die "no such folder: ${repo:-.}"
 
   local out sid rb name paneenv=()
@@ -55,10 +77,59 @@ cmd_open() { # [REPO] [--reviewer NAME] [-- CLAUDE-ARGS...]
   rex split -s "$sid" -b "$rb" --split=left --ratio 50 -c "$repo" --interactive --label claude -- \
     env "${LEGACY_ENV_UNSET[@]}" \
     REX_PAIR=1 REX_PAIR_SESSION="$sid" REX_PAIR_PANE="$rb" REX_PAIR_REPO="$repo" \
+    ${greenenv[@]+"${greenenv[@]}"} \
     claude ${claude_args[@]+"${claude_args[@]}"} >/dev/null ||
     die "rex split failed; the review pane is open in session $sid, but Claude isn't."
 
   printf 'rex-pair: Rex session %s: Claude on the left, the %s review pane on the right.\n' "$name" "$reviewer"
+  if [ "$green" = 1 ]; then
+    printf 'rex-pair: greenlight on (fallback %s, up to %s issues).\n' "$GL_FALLBACK" "$GL_MAX"
+  fi
   rex "do" session.select session_id="$sid" >/dev/null 2>&1 ||
     printf 'Switch to it in the Rex app (or turn on Remote Control in Rex Settings > General so rex-pair can switch for you).\n'
+}
+
+# Greenlight's settings, all checked before Rex is touched. Sets GL_FALLBACK and GL_MAX.
+GL_FALLBACK="" GL_MAX="" GL_HAS_MODE=0
+greenlight_setup() { # REVIEWER FALLBACK MAX
+  install_paths
+  { [ -f "$SETTINGS" ] && settings_has_approve_hook "$SETTINGS"; } ||
+    die "greenlight needs the plan-approval hook in $SETTINGS: run $(sh_quote "$REX_PAIR_SELF") install (or ./install.sh) first."
+  GL_MAX="${3:-3}"
+  case "$GL_MAX" in '' | *[!0-9]* | 0*) die "--max must be a number of issues from 1 to 20: $GL_MAX" ;; esac
+  { [ "${#GL_MAX}" -le 2 ] && [ "$GL_MAX" -le 20 ]; } || die "--max must be a number of issues from 1 to 20: $GL_MAX"
+  GL_FALLBACK="$2"
+  if [ -z "$GL_FALLBACK" ]; then
+    if [ "$1" = claude ]; then GL_FALLBACK=codex; else GL_FALLBACK=claude; fi
+  fi
+  [ "$GL_FALLBACK" = none ] && return 0
+  [ "$GL_FALLBACK" != "$1" ] ||
+    die "--fallback must differ from the reviewer ($1). Choose one of: $(available_reviewers), or none."
+  # Load and check it in a subshell, so this shell keeps the main reviewer's adapter.
+  local why
+  why="$( (load_reviewer "$GL_FALLBACK" && reviewer_check) 2>&1 >/dev/null)" ||
+    die "the fallback reviewer $GL_FALLBACK can't run here (${why#rex-pair: }). Choose another with --fallback, or none."
+}
+
+# Refuse any permission bypass; note whether a permission mode was given (GL_HAS_MODE).
+greenlight_mode_check() { # CLAUDE-ARGS...
+  GL_HAS_MODE=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dangerously-skip-permissions | --allow-dangerously-skip-permissions)
+        die "greenlight keeps Claude's permission checks: $1 isn't allowed with --greenlight."
+        ;;
+      --permission-mode=*)
+        GL_HAS_MODE=1
+        [ "${1#--permission-mode=}" != bypassPermissions ] ||
+          die "greenlight keeps Claude's permission checks: bypassPermissions isn't allowed with --greenlight."
+        ;;
+      --permission-mode)
+        GL_HAS_MODE=1
+        [ "${2:-}" != bypassPermissions ] ||
+          die "greenlight keeps Claude's permission checks: bypassPermissions isn't allowed with --greenlight."
+        ;;
+    esac
+    shift
+  done
 }

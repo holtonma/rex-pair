@@ -66,6 +66,11 @@ cmd_doctor() {
   else
     doc_fail "$SETTINGS has no rex-pair hook: run $(sh_quote "$REX_PAIR_SELF") install"
   fi
+  if [ -f "$SETTINGS" ] && settings_has_approve_hook "$SETTINGS"; then
+    doc_ok "settings.json has greenlight's plan approval"
+  else
+    doc_warn "greenlight needs the plan-approval hook: run $(sh_quote "$REX_PAIR_SELF") install"
+  fi
   if [ -f "$CLAUDE_MD" ] && grep -qxF "$MD_START" "$CLAUDE_MD"; then
     rule_text >"$tmp"
     if [ "$(awk -v s="$MD_START" -v e="$MD_END" '$0 == e { p = 0 } p { print } $0 == s { p = 1 }' "$CLAUDE_MD")" = "$(cat "$tmp")" ]; then

@@ -86,6 +86,9 @@ rex-pair $REX_PAIR_VERSION: a reviewer agent reviews Claude Code plans; ExitPlan
 Usage:
   rex-pair open [REPO] [--reviewer NAME] [-- CLAUDE-ARGS...]
                                               a Rex session: Claude left, review pane right
+  rex-pair open [REPO] --greenlight [--fallback NAME|none] [--max N] [-- CLAUDE-ARGS...]
+                                              the same, run unattended: see "Greenlight mode" in
+                                              the README (never merges or releases)
   rex-pair doctor                             check the install; say how to fix problems
   rex-pair status [--json] [--limit N] [-- PLAN]
                                               what each review is doing, and the gate's decision
@@ -136,6 +139,9 @@ Environment:
                          desktop, bell, or off (default)
   REX_PAIR_NOTIFY_BIN    the notifier command (default osascript on macOS, notify-send
                          elsewhere)
+  REX_PAIR_GREENLIGHT=1  greenlight mode for a Claude session (open --greenlight sets it)
+  REX_PAIR_FALLBACK      greenlight's reviewer for a usage limit (open --fallback sets it)
+  REX_PAIR_GREENLIGHT_MAX  issues a greenlight session handles (open --max sets it)
   REX_PAIR_PROGRAM_STATUS  tell Rex the review pane's state (working, done, error):
                          auto (in a Rex pane on a terminal), always, never
   REX_PAIR_ALLOW_UNSANDBOXED=1  allow the experimental gemini reviewer (needs GEMINI_API_KEY)
@@ -313,6 +319,7 @@ main() {
       esac
       ;;
     check-hook) check_hook ;;
+    approve-hook) approve_hook ;;
     install)
       local dry=0 migrate=0
       while [ $# -gt 0 ]; do

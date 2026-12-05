@@ -75,9 +75,55 @@ check_plan() {
   [ "$psha" = "$sha" ] ||
     block "rex-pair review: the plan changed after round $last was reviewed. Run another round: $(cmd_for review --run "$run")"
   [ "$verdict" = SHIP ] && exit 0
+  # After MAX_ROUNDS a person decides at the approval dialog. In greenlight nobody is
+  # there, so only SHIP opens the gate.
+  if [ "${REX_PAIR_GREENLIGHT:-}" = 1 ]; then
+    block "rex-pair review: round $last says VERDICT: HOLD, and greenlight needs the reviewer's SHIP. Check its findings in $pre.review.md, fold the valid ones into the plan, and run the next round (up to 8): $(cmd_for review --run "$run")"
+  fi
   oks="$(cat "$rd"/round-*.status.json 2>/dev/null | jq -s '[.[] | select(.outcome == "ok")] | length')"
   [ "${oks:-0}" -ge "$MAX_ROUNDS" ] && exit 0
   block "rex-pair review: round $last says VERDICT: HOLD. Check its findings in $pre.review.md, fold the valid ones into the plan, and run the next round: $(cmd_for review --run "$run")"
+}
+
+# Greenlight's strict check, for approving a plan with nobody at the dialog: the latest
+# round of the current review finished ok, said SHIP, and reviewed the plan's exact text.
+# Never a skip, never the round count: those are for a person to decide.
+approve_ship() { # PLAN
+  (
+    resolve_plan "$1"
+    sha="$(sha_file "$REAL")"
+    run="$(current_run)"
+    case "$run" in '' | *[!a-z0-9-]*) exit 1 ;; esac
+    rd="$PLANDIR/runs/$run"
+    last=0
+    while [ -e "$rd/round-$((last + 1)).status.json" ]; do last=$((last + 1)); done
+    [ "$last" -gt 0 ] || exit 1
+    jq -e --arg sha "$sha" '.outcome == "ok" and .verdict == "SHIP" and .plan_sha == $sha' \
+      "$rd/round-$last.status.json" >/dev/null
+  ) >/dev/null 2>&1
+}
+
+# Claude Code's PermissionRequest hook, in greenlight only: approve EnterPlanMode, and
+# ExitPlanMode when approve_ship passes, so an unattended session doesn't wait at a
+# dialog. In every other case print nothing, so the normal dialog shows. Always exit 0.
+approve_hook() {
+  [ "${REX_PAIR:-}" = 1 ] && [ "${REX_PAIR_GREENLIGHT:-}" = 1 ] || exit 0
+  command -v jq >/dev/null 2>&1 || exit 0
+  local input tool plan ti
+  input="$(cat)"
+  tool="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" || exit 0
+  case "$tool" in
+    EnterPlanMode) ;;
+    ExitPlanMode)
+      plan="$(printf '%s' "$input" | jq -r '.tool_input.planFilePath // empty' 2>/dev/null)"
+      [ -n "$plan" ] && approve_ship "$plan" || exit 0
+      ;;
+    *) exit 0 ;;
+  esac
+  ti="$(printf '%s' "$input" | jq -c '.tool_input // {} | if type == "object" then . else {} end' 2>/dev/null)" || exit 0
+  jq -cn --argjson input "$ti" \
+    '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow", updatedInput: $input}}}' 2>/dev/null
+  exit 0
 }
 
 check_hook() {
