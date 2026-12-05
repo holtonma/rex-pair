@@ -127,6 +127,9 @@ runjson() { jq -r "$2" "$(run_dir "$1")/run.json"; }
   # The same reviewer: nothing to say.
   REX_PAIR_REVIEWER=codex MOCK_VERDICT=HOLD cr_round rev-sw-0006
   refute_output --partial 'only picks the reviewer'
+  # A HOLD from the original reviewer keeps the gate shut, as after the switch below.
+  cr_check
+  assert_failure
   # After switching away from codex, the pane's inherited REX_PAIR_REVIEWER=codex is quiet.
   MOCK_VERDICT=HOLD cr_switch rev-sw-0006 claude
   REX_PAIR_REVIEWER=codex MOCK_VERDICT=HOLD cr_round rev-sw-0006

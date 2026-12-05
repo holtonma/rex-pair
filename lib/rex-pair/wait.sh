@@ -104,9 +104,15 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
     # Following a fallback: only the next round on the fallback reviewer counts. If it
     # doesn't appear soon after, the rerun never started (it lost the lock, say).
     if [ -n "$fb" ] && ! [ "$(jq -r '.reviewer // empty' "$s" 2>/dev/null)" = "$fb" ]; then
+      # Seen twice, a moment apart, as below: a retry that just started would clear it.
       if err="$(attempt_failed "$run" "$kind" "$n" "$since")"; then
-        printf 'rex-pair: fallback %s-%s on %s did not start: %s\n' "$kind" "$n" "$fb" "$err"
-        return 1
+        if [ "$seen_failure" = "$err" ]; then
+          printf 'rex-pair: fallback %s-%s on %s did not start: %s\n' "$kind" "$n" "$fb" "$err"
+          return 1
+        fi
+        seen_failure="$err"
+      else
+        seen_failure=""
       fi
       if [ "$fb_t" -ge "$fb_limit" ] || [ "$t" -ge "$limit" ]; then
         printf 'rex-pair: fallback %s-%s on %s did not start.\n' "$kind" "$n" "$fb"
