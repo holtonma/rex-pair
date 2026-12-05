@@ -75,6 +75,8 @@ rounds. You watch the review happen in the right pane: each round starts with a 
 (round, reviewer, plan) and ends with a banner (SHIP, HOLD with its number of findings, or
 what went wrong). To hear about it instead of watching, set `REX_PAIR_NOTIFY=on` (a desktop
 notification and a terminal bell), for example `REX_PAIR_NOTIFY=on rex-pair open`.
+In Rex, the review pane also reports its state (working, done or error)
+through Rex's program status, so Rex's chrome shows it.
 
 Sessions you start with plain `claude` are not affected.
 
@@ -109,6 +111,35 @@ isn't documented; if your version doesn't show it, the table below still applies
 
 `rex-pair --help` lists every command.
 
+## Status line
+
+`rex-pair statusline` prints one line about this session's review for Claude Code's status
+line, at the bottom of Claude's pane:
+
+```
+rex-pair ⏳ round 2 · codex · 1m12s
+rex-pair ✋ HOLD · round 2 · 3 findings
+rex-pair ✅ SHIP · round 2 · gate open
+```
+
+It finds the review of the plan Claude is writing in this session, or else the newest
+review of this repo from the last 12 hours, and prints nothing when there is none. It
+never prints an error. To turn it on, add this to `~/.claude/settings.json` (rex-pair
+doesn't change your settings for you):
+
+```json
+{ "statusLine": { "type": "command", "command": "rex-pair statusline", "refreshInterval": 5 } }
+```
+
+`refreshInterval` keeps the timer moving while Claude waits for a round. If you already have
+a status line script, add rex-pair's line to it; the input can be read only once:
+
+```sh
+input="$(cat)"
+# ... your own line, from "$input" ...
+printf '%s' "$input" | rex-pair statusline
+```
+
 ## Reviewers
 
 | Reviewer | Read-only by | Runs tests | Resumes its session |
@@ -138,6 +169,7 @@ longer works for Gemini CLI, and the reviewer doesn't use your `~/.gemini` login
 | `REX_PAIR_COLOR` | `auto` | colors in the review pane: `auto` (on a terminal), `always`, `never`; `NO_COLOR` turns them off |
 | `REX_PAIR_NOTIFY` | `off` | when a round finishes: `on` (desktop notification and bell), `desktop`, `bell` or `off`. `open` passes it on to the review pane |
 | `REX_PAIR_NOTIFY_BIN` | `osascript` on macOS, `notify-send` elsewhere | the desktop notifier command |
+| `REX_PAIR_PROGRAM_STATUS` | `auto` | report the review pane's state to Rex (OSC 7501): `auto` (in a Rex pane on a terminal), `always`, `never` |
 | `REX_PAIR_ALLOW_UNSANDBOXED` | unset | `1` allows the experimental `gemini` reviewer |
 | `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |
 
