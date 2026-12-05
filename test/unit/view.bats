@@ -139,6 +139,7 @@ MD
   for bad in '' 'bad name' "$(printf '%033d' 0)" 'é' 'a:b' 'a;b' $'a\nb'; do
     [ -z "$(reviewer_app "$bad")" ] || fail "accepted: $bad"
   done
+}
 
 @test "print_banner: the reviewer after the round, when given" {
   unset REX_PAIR_COLOR LC_CTYPE LANG COLUMNS

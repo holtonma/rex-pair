@@ -274,6 +274,7 @@ pane_cmd() {
   assert_success
   run rex_call new
   refute_line --partial REX_PAIR_PROGRAM_STATUS
+}
 
 @test "open: REX_PAIR_FALLBACK is checked and passed on to the review pane" {
   REX_PAIR_FALLBACK=claude run "$CR" open "$TREPO"
