@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `rex-pair open --name NAME`: labels the Rex session and names Claude's session after the
+  task (e.g. `golfmajors-siteindexing`), so sessions on one repo are easy to tell apart.
+  ([#24](https://github.com/holtonma/rex-pair/issues/24))
 - Greenlight mode: `rex-pair open --greenlight [--fallback NAME|none] [--max N]` runs a
   session unattended. Claude takes recommended paths, switches reviewer on a usage limit,
   implements right after SHIP, audits, and opens PRs with your verification steps, then

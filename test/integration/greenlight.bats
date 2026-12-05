@@ -323,3 +323,16 @@ approve_cmd() { jq -r '.hooks.PermissionRequest[] | select(.matcher == "ExitPlan
   assert_failure
   assert [ ! -e "$MOCK_LOG" ]
 }
+
+# The split argv from the last "claude" (the command, not the pane label), joined with |.
+claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude" { k = NR } END { for (i = k; i <= NR; i++) printf "%s|", a[i] }'; }
+
+@test "open --greenlight --name: Claude gets both auto mode and the name" {
+  cr_install
+  run "$CR" open "$TREPO" --greenlight --name gl-task
+  assert_success
+  run rex_call split
+  assert_equal "$(claude_argv)" 'claude|--permission-mode|auto|--name|gl-task|'
+  run rex_call new
+  assert_line --index 1 gl-task
+}

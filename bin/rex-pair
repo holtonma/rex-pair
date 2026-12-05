@@ -84,9 +84,9 @@ usage() {
 rex-pair $REX_PAIR_VERSION: a reviewer agent reviews Claude Code plans; ExitPlanMode waits for SHIP.
 
 Usage:
-  rex-pair open [REPO] [--reviewer NAME] [-- CLAUDE-ARGS...]
+  rex-pair open [REPO] [--reviewer NAME] [--name NAME] [-- CLAUDE-ARGS...]
                                               a Rex session: Claude left, review pane right
-  rex-pair open [REPO] --greenlight [--fallback NAME|none] [--max N] [-- CLAUDE-ARGS...]
+  rex-pair open [REPO] [--name NAME] --greenlight [--fallback NAME|none] [--max N] [-- CLAUDE-ARGS...]
                                               the same, run unattended: see "Greenlight mode" in
                                               the README (never merges or releases)
   rex-pair doctor                             check the install; say how to fix problems
