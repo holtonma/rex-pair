@@ -175,7 +175,7 @@ claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude"
 }
 
 @test "open --name: bad names are refused before rex; 64 characters is fine" {
-  long64="$(printf 'a%.0s' $(seq 64))"
+  long64="$(printf '%064d' 0 | tr 0 a)"
   for n in '' -x 'a b' a_b é "${long64}b" $'a\n' $'\na'; do
     run "$CR" open "$TREPO" --name "$n"
     assert_failure
