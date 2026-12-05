@@ -46,17 +46,42 @@ style_init() {
   WIDTH="$w"
 }
 
-# Text from a file or a reviewer, without control characters (bytes 0-31 and 127). In the
-# C locale tr never fails on invalid UTF-8, and UTF-8 text passes through unchanged.
-# Tell Rex the review pane's state (working, done or error), which its chrome shows. The
-# state is only ever one of those literals; nothing from a file goes into the sequence.
-program_status() { # working|done|error
-  [ "${PSTATUS:-0}" = 1 ] || return 0
-  # shellcheck disable=SC1003 # the string ends in a backslash: ST is ESC then a backslash
-  case "$1" in working | "done" | error) printf '\033]7501;:id=rex-pair:state=%s\033\\' "$1" ;; esac
+# The program ID Rex shows as the review pane's chip (OSC 7501 app=): the reviewer CLI's
+# name, or claude-code for Claude, the ID Claude Code itself reports. Empty for a name
+# outside the protocol's [A-Za-z0-9_.+-]{1,32}.
+reviewer_app() { # REVIEWER-NAME
+  local rest n
+  [ "$1" = claude ] && {
+    printf 'claude-code'
+    return 0
+  }
+  # In the C locale, so a letter like é is never in A-Z, whatever the user's locale.
+  rest="$(printf '%s:' "$1" | LC_ALL=C tr -d 'A-Za-z0-9_.+-')"
+  n="$(printf '%s' "$1" | LC_ALL=C wc -c | tr -d ' ')"
+  [ "$rest" = : ] && [ "$n" -ge 1 ] && [ "$n" -le 32 ] && printf '%s' "$1"
   return 0
 }
 
+# Tell Rex the review pane's state (working, done or error), which its chrome shows, on the
+# rex-pair record, with the reviewer's app ID. A round's start also rewrites the pane's root
+# record as idle with that app, so the chip names the reviewer that runs now (a fallback
+# starts a new run with another reviewer in the same pane). Only literals and the checked
+# app ID go into the sequence.
+program_status() { # working|done|error
+  [ "${PSTATUS:-0}" = 1 ] || return 0
+  local app pairs=""
+  app="$(reviewer_app "${REVIEWER_NAME:-}")"
+  [ -n "$app" ] && pairs=":app=$app"
+  case "$1" in working | "done" | error) ;; *) return 0 ;; esac
+  # shellcheck disable=SC1003 # the strings end in a backslash: ST is ESC then a backslash
+  if [ "$1" = working ] && [ -n "$app" ]; then printf '\033]7501;state=idle:app=%s\033\\' "$app"; fi
+  # shellcheck disable=SC1003
+  printf '\033]7501;id=rex-pair%s:state=%s\033\\' "$pairs" "$1"
+  return 0
+}
+
+# Text from a file or a reviewer, without control characters (bytes 0-31 and 127). In the
+# C locale tr never fails on invalid UTF-8, and UTF-8 text passes through unchanged.
 clean_text() { printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]'; }
 
 # The jq program for the live view: the adapter's filter, with every control character

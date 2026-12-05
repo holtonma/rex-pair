@@ -271,21 +271,37 @@ bats_require_minimum_version 1.5.0
 }
 
 @test "program status: working, then done or error, only when asked or in a Rex terminal" {
-  ps1=$'\033]7501;:id=rex-pair:state=working\033\\'
+  ps1=$'\033]7501;id=rex-pair:app=codex:state=working\033\\'
   REX_PAIR_PROGRAM_STATUS=always MOCK_VERDICT=SHIP cr_start rev-sl-0015
-  assert_output --partial "$ps1"
-  assert_output --partial $'\033]7501;:id=rex-pair:state=done\033\\'
+  assert_output --partial $'\033]7501;state=idle:app=codex\033\\'"$ps1"
+  assert_output --partial $'\033]7501;id=rex-pair:app=codex:state=done\033\\'
   REX_PAIR_PROGRAM_STATUS=always MOCK_EXIT=1 cr_round rev-sl-0015
-  assert_output --partial $'\033]7501;:id=rex-pair:state=error\033\\'
+  assert_output --partial $'\033]7501;id=rex-pair:app=codex:state=error\033\\'
   refute_output --partial 'state=done'
   # An early exit after the round exists.
   mkdir "$(run_dir rev-sl-0015)/round-3.scratch"
   REX_PAIR_PROGRAM_STATUS=always cr_round rev-sl-0015
   assert_failure
-  assert_output --partial $'\033]7501;:id=rex-pair:state=error\033\\'
+  assert_output --partial $'\033]7501;id=rex-pair:app=codex:state=error\033\\'
   # Default: not a terminal, so none; never: none.
   REX_BLOCK=block:x MOCK_VERDICT=SHIP cr_round rev-sl-0015
   refute_output --partial ']7501;'
   REX_PAIR_PROGRAM_STATUS=never MOCK_VERDICT=SHIP cr_round rev-sl-0015
+  refute_output --partial ']7501;'
+}
+
+@test "program status: a fallback's new run moves the pane's chip to the new reviewer" {
+  root=$'\033]7501;state=idle:app='
+  REX_PAIR_PROGRAM_STATUS=always MOCK_VERDICT=HOLD cr_start rev-sl-fb-a
+  assert_success
+  assert_output --partial "${root}codex"$'\033\\\033]7501;id=rex-pair:app=codex:state=working'
+  # Greenlight's fallback: a new run with another reviewer, in the same pane.
+  REX_PAIR_PROGRAM_STATUS=always REX_PAIR_REVIEWER=claude MOCK_VERDICT=SHIP cr_start rev-sl-fb-b
+  assert_success
+  assert_output --partial "${root}claude-code"$'\033\\\033]7501;id=rex-pair:app=claude-code:state=working'
+  assert_output --partial $'\033]7501;id=rex-pair:app=claude-code:state=done\033\\'
+  refute_output --partial 'app=codex'
+  REX_PAIR_PROGRAM_STATUS=never REX_PAIR_REVIEWER=claude MOCK_VERDICT=SHIP cr_start rev-sl-fb-c
+  assert_success
   refute_output --partial ']7501;'
 }

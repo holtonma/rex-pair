@@ -72,21 +72,32 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
   fi
   repo="$(cd -P "${repo:-.}" 2>/dev/null && pwd -P)" || die "no such folder: ${repo:-.}"
 
-  local out sid rb name paneenv=()
+  local out sid rb name app paneenv=() chip=()
   name="$(basename "$repo")"
   [ "$has_sname" = 1 ] && name="$OPEN_NAME"
   # Passed on to the review pane when set here, where rounds run (REX_PAIR_NOTIFY=1 rex-pair open).
   [ -n "${REX_PAIR_NOTIFY+set}" ] && paneenv=("REX_PAIR_NOTIFY=$REX_PAIR_NOTIFY")
+  [ -n "${REX_PAIR_PROGRAM_STATUS+set}" ] &&
+    paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_PROGRAM_STATUS=$REX_PAIR_PROGRAM_STATUS")
+  # The review pane's chip in Rex: its shell starts after one program status report (OSC 7501)
+  # naming the reviewer. Claude's pane needs none; Claude Code reports its own. The script is a
+  # fixed literal; the app ID comes in as $1 (\134 is the backslash that ends the sequence).
+  app="$(reviewer_app "$reviewer")"
+  if [ -n "$app" ] && [ "${REX_PAIR_PROGRAM_STATUS:-auto}" != never ]; then
+    # shellcheck disable=SC2016 # expanded by that sh, from its own arguments
+    chip=(/bin/sh -c 'printf "\033]7501;state=idle:app=%s\033\134" "$1"; shift; exec "$@"' rex-pair-pane "$app")
+  fi
   out="$(rex new "$name" -c "$repo" --window review --interactive --json -- \
     env "${LEGACY_ENV_UNSET[@]}" -u REX_PAIR \
-    REX_PAIR_REPO="$repo" REX_PAIR_REVIEWER="$reviewer" ${paneenv[@]+"${paneenv[@]}"} "${SHELL:-/bin/sh}" -i)" ||
+    REX_PAIR_REPO="$repo" REX_PAIR_REVIEWER="$reviewer" ${paneenv[@]+"${paneenv[@]}"} \
+    ${chip[@]+"${chip[@]}"} "${SHELL:-/bin/sh}" -i)" ||
     die "rex new failed. Is the Rex app running?"
   sid="$(printf '%s' "$out" | jq -r '.session_id // empty' 2>/dev/null)"
   rb="$(printf '%s' "$out" | jq -r '.initial_windows[0].block_ids[0] // empty' 2>/dev/null)"
   [ -n "$sid" ] && [ -n "$rb" ] || die "unexpected output from rex new: $out"
 
   # ${arr[@]+...}: an empty array under set -u breaks bash 3.2.
-  rex split -s "$sid" -b "$rb" --split=left --ratio 50 -c "$repo" --interactive --label claude -- \
+  rex split -s "$sid" -b "$rb" --split=left --ratio 50 -c "$repo" --interactive -- \
     env "${LEGACY_ENV_UNSET[@]}" \
     REX_PAIR=1 REX_PAIR_SESSION="$sid" REX_PAIR_PANE="$rb" REX_PAIR_REPO="$repo" \
     ${greenenv[@]+"${greenenv[@]}"} \

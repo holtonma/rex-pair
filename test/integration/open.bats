@@ -210,3 +210,68 @@ claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude"
   run rex_call split
   refute_line --name
 }
+
+# The review pane's command from the rex new argv: everything from the chip wrapper on.
+pane_cmd() {
+  rex_call new | awk '$0 == "/bin/sh" { on = 1 } on'
+}
+
+@test "open: no rex-pair label on Claude's pane; Claude Code's own chip names it" {
+  run "$CR" open "$TREPO"
+  assert_success
+  run rex_call split
+  refute_line --label
+  refute_line --partial label
+}
+
+@test "open: the review pane starts after one program status report naming its reviewer" {
+  run "$CR" open "$TREPO"
+  assert_success
+  run pane_cmd
+  assert_line --index 0 /bin/sh
+  assert_line --index 1 -c
+  assert_line --index 3 rex-pair-pane
+  assert_line --index 4 codex
+  assert_line --index 5 /bin/zsh
+  assert_line --index 6 -i
+  [ "${#lines[@]}" -eq 7 ]
+  # A Claude reviewer gets Claude Code's own app ID.
+  : >"$MOCK_LOG"
+  REX_PAIR_REVIEWER=claude run "$CR" open "$TREPO"
+  assert_success
+  run pane_cmd
+  assert_line --index 4 claude-code
+}
+
+@test "open: the recorded wrapper prints exactly the report, then execs the shell" {
+  run "$CR" open "$TREPO"
+  assert_success
+  argv=()
+  while IFS= read -r l; do argv+=("$l"); done < <(pane_cmd)
+  argv[5]=/bin/echo # the shell
+  run "${argv[@]}"
+  assert_success
+  [ "$output" = $'\033]7501;state=idle:app=codex\033\\-i' ] || fail "got: $(printf '%q' "$output")"
+}
+
+@test "open: REX_PAIR_PROGRAM_STATUS reaches the review pane, and never skips the chip" {
+  REX_PAIR_PROGRAM_STATUS=never run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_PROGRAM_STATUS=never
+  refute_line rex-pair-pane
+  refute_line /bin/sh
+  assert_line --index "$((${#lines[@]} - 2))" /bin/zsh
+  assert_line --index "$((${#lines[@]} - 1))" -i
+  : >"$MOCK_LOG"
+  REX_PAIR_PROGRAM_STATUS=always run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_PROGRAM_STATUS=always
+  assert_line rex-pair-pane
+  : >"$MOCK_LOG"
+  run env -u REX_PAIR_PROGRAM_STATUS "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  refute_line --partial REX_PAIR_PROGRAM_STATUS
+}

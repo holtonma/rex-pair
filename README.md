@@ -81,7 +81,9 @@ rounds. You watch the review happen in the right pane: each round starts with a 
 what went wrong). To hear about it instead of watching, set `REX_PAIR_NOTIFY=on` (a desktop
 notification and a terminal bell), for example `REX_PAIR_NOTIFY=on rex-pair open`.
 In Rex, the review pane also reports its state (working, done or error)
-through Rex's program status, so Rex's chrome shows it.
+through Rex's program status, so Rex's chrome shows it. It also shows a chip named after its
+reviewer (`codex`, `gemini`, or Claude's ✳ claude), next to the ✳ claude chip Claude Code
+puts on the left pane.
 
 Sessions you start with plain `claude` are not affected.
 
@@ -221,7 +223,7 @@ longer works for Gemini CLI, and the reviewer doesn't use your `~/.gemini` login
 | `REX_PAIR_NOTIFY` | `off` | when a round finishes: `on` (desktop notification and bell), `desktop`, `bell` or `off`. `open` passes it on to the review pane |
 | `REX_PAIR_NOTIFY_BIN` | `osascript` on macOS, `notify-send` elsewhere | the desktop notifier command |
 | `REX_PAIR_GREENLIGHT` | unset | `1` turns on greenlight mode in a Claude session; `open --greenlight` sets it, with `REX_PAIR_FALLBACK` and `REX_PAIR_GREENLIGHT_MAX` |
-| `REX_PAIR_PROGRAM_STATUS` | `auto` | report the review pane's state to Rex (OSC 7501): `auto` (in a Rex pane on a terminal), `always`, `never` |
+| `REX_PAIR_PROGRAM_STATUS` | `auto` | report the review pane's state and reviewer chip to Rex (OSC 7501): `auto` (in a Rex pane on a terminal), `always`, `never` (no chip either); `rex-pair open` passes it on to the review pane |
 | `REX_PAIR_ALLOW_UNSANDBOXED` | unset | `1` allows the experimental `gemini` reviewer |
 | `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |
 

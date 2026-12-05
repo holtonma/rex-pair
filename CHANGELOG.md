@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `rex-pair open` gives the review pane a chip in Rex named after its reviewer (Rex's program
+  status `app=`), matching the ✳ claude chip Claude Code puts on its own pane. A greenlight
+  fallback moves the chip to the new reviewer. `REX_PAIR_PROGRAM_STATUS=never` turns it off,
+  and `open` now passes that setting on to the review pane.
+  ([#14](https://github.com/holtonma/rex-pair/issues/14))
 - `rex-pair open --name NAME`: labels the Rex session and names Claude's session after the
   task (e.g. `golfmajors-siteindexing`), so sessions on one repo are easy to tell apart.
   ([#24](https://github.com/holtonma/rex-pair/issues/24))
@@ -35,6 +40,8 @@ All notable changes to this project are documented here. The format follows
   ([#20](https://github.com/holtonma/rex-pair/issues/20))
 
 ### Changed
+- `rex-pair open` no longer labels Claude's pane `claude`: Claude Code's own chip names it,
+  and the label only duplicated it. ([#14](https://github.com/holtonma/rex-pair/issues/14))
 - Nothing from a reviewer or a file reaches the terminal raw: the live view, the startup
   line, the banner and `rex-pair:` error messages drop control characters (escape codes,
   carriage returns), keeping line breaks.
