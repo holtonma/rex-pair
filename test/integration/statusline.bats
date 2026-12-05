@@ -22,6 +22,7 @@ sl() {
 # Every path under the plans folder with its mtime, sorted.
 # shellcheck disable=SC2153 # PLANS is set by cr_setup
 tree_state() { perl -MFile::Find -e 'find(sub { print "$File::Find::name ", (lstat)[9], "\n" }, $ARGV[0])' "$PLANS" | sort; }
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
 ago() { perl -e '$t = time - $ARGV[0]; utime($t, $t, $ARGV[1]) or die' "$1" "$2"; } # SECONDS PATH
 
 bats_require_minimum_version 1.5.0
@@ -252,6 +253,21 @@ bats_require_minimum_version 1.5.0
   ago 50000 "$(run_dir rev-sl-0018)"
   sl "$SID" "$TREPO"
   assert_output 'rex-pair ⚠ round 1 stalled · rex-pair stop · older.md'
+}
+
+@test "statusline: many expired reviews of this repo cost no gate checks" {
+  for i in $(seq 1 25); do
+    PLAN="$PLANS/expired-$i.md"
+    printf '# Plan %s\n' "$i" >"$PLAN"
+    fake_round "exp-run-$(printf '%04d' "$i")" 1 ok SHIP
+    ago 90000 "$(run_dir "exp-run-$(printf '%04d' "$i")")"
+  done
+  # Building a full record (a gate check) for each took about 1.8 s here; cheap reads, 0.3 s.
+  start="$(now_ms)"
+  sl "$SID" "$TREPO"
+  took=$(($(now_ms) - start))
+  assert_output ''
+  [ "$took" -lt 1200 ] || fail "statusline took $took ms for 20 expired reviews"
 }
 
 @test "program status: working, then done or error, only when asked or in a Rex terminal" {

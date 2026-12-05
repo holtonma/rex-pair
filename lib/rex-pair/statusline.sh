@@ -55,17 +55,28 @@ statusline_pick() { # SESSION-ID CURRENT-DIR PROJECT-DIR NOW
     repo="$(jq -r '.repo // "" | strings' "$rd/run.json" 2>/dev/null)" || continue
     [ -n "$repo" ] || continue
     [ "$repo" = "$r1" ] || [ "$repo" = "$r2" ] || continue
-    SL_REC="$(status_record "$pd" "$now")" || continue
-    # Fresh: active in the last 12 hours, or still running. An expired one is passed over,
-    # so an older review that is still running can still be found.
+    # Fresh: active in the last 12 hours, or still running. That is checked with cheap
+    # reads first, so an expired review costs no gate check; it is passed over, and an older
+    # review that is still running can still be found.
     m="$(file_mtime "$rd")"
-    if [ $((now - ${m:-0})) -gt 43200 ] &&
-      [ "$(printf '%s' "$SL_REC" | jq -r '.item.outcome // ""')" != running ]; then
+    if [ $((now - ${m:-0})) -gt 43200 ] && ! statusline_running "$rd"; then
       continue
     fi
+    SL_REC="$(status_record "$pd" "$now")" || continue
     SL_PD="$pd" SL_MATCH=repo
     return 0
   done < <(ls -td "$root/$REVIEWS_DIRNAME"/*/runs/*/ 2>/dev/null)
+  return 1
+}
+
+# Is the run's last round or last audit marked running? (Cheap: no gate check.)
+statusline_running() { # RUNDIR
+  local nr nd f
+  nr="$(status_last "$1" round)"
+  nd="$(status_last "$1" diff)"
+  for f in "$1/round-$nr.status.json" "$1/diff-$nd.status.json"; do
+    [ -f "$f" ] && jq -e '.outcome == "running"' "$f" >/dev/null 2>&1 && return 0
+  done
   return 1
 }
 
