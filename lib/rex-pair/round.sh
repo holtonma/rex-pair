@@ -69,8 +69,10 @@ on_exit() {
       err="$REVIEWER_ERROR"
       [ -n "$err" ] || err="$(awk 'NF { l = $0 } END { print l }' "$PRE.stderr.txt" 2>/dev/null)"
       [ -n "$err" ] || err="stopped before the review finished"
-      print_banner failed "" "$KIND" "$N" "$(($(date +%s) - ${START_EPOCH:-0}))" "$err" "$PRE.review.md"
-    ) 2>/dev/null || true
+      print_banner failed "" "$KIND" "$N" "$(($(date +%s) - ${START_EPOCH:-0}))" "$err" "$PRE.review.md" 2>/dev/null
+      # Its own warnings (a bad REX_PAIR_NOTIFY, no notifier) still reach the pane.
+      notify_round failed "" "$KIND" "$N" "${REAL##*/}" "$PRE.review.md"
+    ) || true
   fi
 }
 on_signal() { exit 130; }
@@ -181,7 +183,7 @@ run_round() { # RUN [round|diff] [BASE-REF]
   trap on_exit EXIT
   trap on_signal INT TERM HUP
   write_status running "" ""
-  print_header "$KIND" "$N" "$1" "$REVIEWER_NAME" "$(basename "$REAL")" "$BASE_COMMIT"
+  print_header "$KIND" "$N" "$1" "$REVIEWER_NAME" "${REAL##*/}" "$BASE_COMMIT"
   # The round exists now: from here a failure shows in its status, not as a failed start.
   # shellcheck disable=SC2034 # read by die (wait.sh)
   ATTEMPT_FILE=""
@@ -308,5 +310,6 @@ run_round() { # RUN [round|diff] [BASE-REF]
   local err="$REVIEWER_ERROR"
   [ -n "$err" ] || err="$(awk 'NF { l = $0 } END { print l }' "$PRE.stderr.txt" 2>/dev/null)"
   print_banner "$outcome" "$verdict" "$KIND" "$N" "$(($(date +%s) - START_EPOCH))" "$err" "$PRE.review.md"
+  notify_round "$outcome" "$verdict" "$KIND" "$N" "${REAL##*/}" "$PRE.review.md" || true
   [ "$outcome" = ok ]
 }

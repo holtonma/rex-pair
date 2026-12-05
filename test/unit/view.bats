@@ -2,6 +2,7 @@
 # The review pane's display helpers (lib/rex-pair/view.sh) and die's sanitizing.
 
 load '../helpers'
+bats_require_minimum_version 1.5.0
 
 setup() {
   # shellcheck source=../../lib/rex-pair/common.sh
@@ -89,4 +90,41 @@ MD
   run print_banner invalid "" round 2 5 "" "$BATS_TEST_TMPDIR/none.md"
   assert_line --partial 'INVALID - round 2 - 5s'
   refute_line --regexp '^    error'
+}
+
+@test "outcome_label: every outcome, and a verdict on one that didn't finish ok" {
+  run outcome_label ok SHIP
+  assert_output SHIP
+  run outcome_label ok HOLD
+  assert_output HOLD
+  run outcome_label ok ""
+  assert_output FAILED
+  run outcome_label failed SHIP
+  assert_output 'FAILED (said SHIP)'
+  run outcome_label timeout ""
+  assert_output TIMEOUT
+  run outcome_label invalid ""
+  assert_output INVALID
+  run outcome_label abandoned HOLD
+  assert_output 'ABANDONED (said HOLD)'
+}
+
+@test "notify_mode: off by default, on, desktop, bell, and a warning for anything else" {
+  # shellcheck source=../../lib/rex-pair/notify.sh
+  . "$REPO_ROOT/lib/rex-pair/notify.sh"
+  for v in "" 0 off OFF no false False; do
+    REX_PAIR_NOTIFY="$v" run notify_mode
+    assert_output none
+  done
+  for v in 1 on On yes TRUE; do
+    REX_PAIR_NOTIFY="$v" run notify_mode
+    assert_output both
+  done
+  REX_PAIR_NOTIFY=Desktop run notify_mode
+  assert_output desktop
+  REX_PAIR_NOTIFY=bell run notify_mode
+  assert_output bell
+  REX_PAIR_NOTIFY=loud run --separate-stderr notify_mode
+  assert_output none
+  assert_equal "$stderr" 'rex-pair: REX_PAIR_NOTIFY must be on, off, desktop or bell; no notification sent.'
 }

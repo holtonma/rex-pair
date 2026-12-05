@@ -35,6 +35,8 @@ unset _p _t
 . "$LIB_DIR/proc.sh"
 # shellcheck source=../lib/rex-pair/view.sh
 . "$LIB_DIR/view.sh"
+# shellcheck source=../lib/rex-pair/notify.sh
+. "$LIB_DIR/notify.sh"
 # shellcheck source=../lib/rex-pair/round.sh
 . "$LIB_DIR/round.sh"
 # shellcheck source=../lib/rex-pair/gate.sh
@@ -125,6 +127,10 @@ Environment:
   REX_PAIR_GEMINI_MODEL  model for the gemini reviewer (default: Gemini CLI's default)
   REX_PAIR_COLOR         colors in the review pane: auto (on a terminal), always, never;
                          NO_COLOR turns them off either way
+  REX_PAIR_NOTIFY        when a round finishes: on (desktop notification and bell),
+                         desktop, bell, or off (default)
+  REX_PAIR_NOTIFY_BIN    the notifier command (default osascript on macOS, notify-send
+                         elsewhere)
   REX_PAIR_ALLOW_UNSANDBOXED=1  allow the experimental gemini reviewer (needs GEMINI_API_KEY)
 EOF
 }
