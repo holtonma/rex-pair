@@ -7,10 +7,16 @@
 # NO_COLOR set or TERM=dumb. Escape codes come only from the literals in style_init.
 
 # Defaults, so a banner printed before style_init (an early exit) can't trip set -u.
-C_SHIP="" C_HOLD="" C_BAD="" C_HEAD="" C_RESET="" RULE_CH="=" SEP="-" WIDTH=80
+C_SHIP="" C_HOLD="" C_BAD="" C_HEAD="" C_RESET="" RULE_CH="=" SEP="-" WIDTH=80 PSTATUS=0
 
 style_init() {
   local color=0 loc w=""
+  # Rex's Program Status Protocol (OSC 7501): only in a Rex pane on a terminal, unless asked.
+  case "${REX_PAIR_PROGRAM_STATUS:-auto}" in
+    always) PSTATUS=1 ;;
+    never) PSTATUS=0 ;;
+    *) PSTATUS=0 && [ -t 1 ] && [ -n "${REX_BLOCK:-}" ] && PSTATUS=1 ;;
+  esac
   case "${REX_PAIR_COLOR:-auto}" in
     always) color=1 ;;
     never) color=0 ;;
@@ -42,6 +48,15 @@ style_init() {
 
 # Text from a file or a reviewer, without control characters (bytes 0-31 and 127). In the
 # C locale tr never fails on invalid UTF-8, and UTF-8 text passes through unchanged.
+# Tell Rex the review pane's state (working, done or error), which its chrome shows. The
+# state is only ever one of those literals; nothing from a file goes into the sequence.
+program_status() { # working|done|error
+  [ "${PSTATUS:-0}" = 1 ] || return 0
+  # shellcheck disable=SC1003 # the string ends in a backslash: ST is ESC then a backslash
+  case "$1" in working | "done" | error) printf '\033]7501;:id=rex-pair:state=%s\033\\' "$1" ;; esac
+  return 0
+}
+
 clean_text() { printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]'; }
 
 # The jq program for the live view: the adapter's filter, with every control character

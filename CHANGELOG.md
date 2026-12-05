@@ -19,6 +19,11 @@ All notable changes to this project are documented here. The format follows
   and/or a terminal bell when a round or audit finishes, e.g. `round 2 HOLD (3 findings)`.
   Off by default; `rex-pair open` passes it on to the review pane.
   ([#10](https://github.com/holtonma/rex-pair/issues/10))
+- `rex-pair statusline`: one line for Claude Code's status line about this session's
+  review (round, verdict, findings, gate). Silent when there's none; its cost doesn't grow
+  with the review history. In Rex, the review pane also reports working, done or error
+  through Rex's program status (OSC 7501); `REX_PAIR_PROGRAM_STATUS` controls it.
+  ([#20](https://github.com/holtonma/rex-pair/issues/20))
 
 ### Changed
 - Nothing from a reviewer or a file reaches the terminal raw: the live view, the startup

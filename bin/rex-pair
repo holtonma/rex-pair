@@ -49,13 +49,16 @@ unset _p _t
 . "$LIB_DIR/open.sh"
 # shellcheck source=../lib/rex-pair/status.sh
 . "$LIB_DIR/status.sh"
+# shellcheck source=../lib/rex-pair/statusline.sh
+. "$LIB_DIR/statusline.sh"
 # shellcheck source=../lib/rex-pair/doctor.sh
 . "$LIB_DIR/doctor.sh"
 
 # ---- Configuration --------------------------------------------------------------------
 PLANS_ROOT="${REX_PAIR_PLANS:-$HOME/.claude/plans}"
 TIMEOUT="${REX_PAIR_TIMEOUT:-1200}"
-case "$TIMEOUT" in '' | *[!0-9]*) die "REX_PAIR_TIMEOUT must be a number of seconds: $TIMEOUT" ;; esac
+# statusline must never print an error into Claude Code's status line, so it skips this.
+case "$TIMEOUT" in '' | *[!0-9]*) [ "${1:-}" = statusline ] || die "REX_PAIR_TIMEOUT must be a number of seconds: $TIMEOUT" ;; esac
 
 load_reviewer() { # NAME
   case "$1" in
@@ -86,6 +89,8 @@ Usage:
   rex-pair doctor                             check the install; say how to fix problems
   rex-pair status [--json] [--limit N] [-- PLAN]
                                               what each review is doing, and the gate's decision
+  rex-pair statusline                         one line for Claude Code's status line (reads its JSON
+                                              on stdin); prints nothing when there's no review
   rex-pair install [--dry-run] [--migrate-legacy-zsh] | uninstall
                                               add or remove the hook and the CLAUDE.md rule
 
@@ -131,6 +136,8 @@ Environment:
                          desktop, bell, or off (default)
   REX_PAIR_NOTIFY_BIN    the notifier command (default osascript on macOS, notify-send
                          elsewhere)
+  REX_PAIR_PROGRAM_STATUS  tell Rex the review pane's state (working, done, error):
+                         auto (in a Rex pane on a terminal), always, never
   REX_PAIR_ALLOW_UNSANDBOXED=1  allow the experimental gemini reviewer (needs GEMINI_API_KEY)
 EOF
 }
@@ -322,6 +329,7 @@ main() {
     wait) cmd_wait "$@" ;;
     next) cmd_next "$@" ;;
     status) cmd_status "$@" ;;
+    statusline) cmd_statusline ;;
     doctor) cmd_doctor ;;
     uninstall) do_uninstall ;;
     -h | --help | help) usage ;;
