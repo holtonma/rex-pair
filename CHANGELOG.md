@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format follows
   and a banner when it ends: SHIP, HOLD with its number of findings, or FAILED, TIMEOUT
   or INVALID with the error. Colors only on a terminal; `REX_PAIR_COLOR` and `NO_COLOR`
   control them. ([#13](https://github.com/holtonma/rex-pair/issues/13))
+- `REX_PAIR_NOTIFY=on|desktop|bell`: a desktop notification (macOS or `notify-send`)
+  and/or a terminal bell when a round or audit finishes, e.g. `round 2 HOLD (3 findings)`.
+  Off by default; `rex-pair open` passes it on to the review pane.
+  ([#10](https://github.com/holtonma/rex-pair/issues/10))
 
 ### Changed
 - Nothing from a reviewer or a file reaches the terminal raw: the live view, the startup

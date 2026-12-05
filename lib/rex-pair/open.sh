@@ -39,11 +39,13 @@ cmd_open() { # [REPO] [--reviewer NAME] [-- CLAUDE-ARGS...]
   reviewer_check
   repo="$(cd -P "${repo:-.}" 2>/dev/null && pwd -P)" || die "no such folder: ${repo:-.}"
 
-  local out sid rb name
+  local out sid rb name paneenv=()
   name="$(basename "$repo")"
+  # Passed on to the review pane when set here, where rounds run (REX_PAIR_NOTIFY=1 rex-pair open).
+  [ -n "${REX_PAIR_NOTIFY+set}" ] && paneenv=("REX_PAIR_NOTIFY=$REX_PAIR_NOTIFY")
   out="$(rex new "$name" -c "$repo" --window review --interactive --json -- \
     env "${LEGACY_ENV_UNSET[@]}" -u REX_PAIR \
-    REX_PAIR_REPO="$repo" REX_PAIR_REVIEWER="$reviewer" "${SHELL:-/bin/sh}" -i)" ||
+    REX_PAIR_REPO="$repo" REX_PAIR_REVIEWER="$reviewer" ${paneenv[@]+"${paneenv[@]}"} "${SHELL:-/bin/sh}" -i)" ||
     die "rex new failed. Is the Rex app running?"
   sid="$(printf '%s' "$out" | jq -r '.session_id // empty' 2>/dev/null)"
   rb="$(printf '%s' "$out" | jq -r '.initial_windows[0].block_ids[0] // empty' 2>/dev/null)"

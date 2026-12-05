@@ -99,29 +99,45 @@ print_header() { # KIND N RUN REVIEWER PLAN-NAME [BASE]
   return 0
 }
 
-print_banner() { # OUTCOME VERDICT KIND N SECS ERROR REVIEW-PATH
-  local outcome="$1" verdict="$2" what label color text k err
-  what="$(kind_word "$3") $4"
-  if [ "$outcome" = ok ] && [ "$verdict" = SHIP ]; then
-    label=SHIP color="$C_SHIP"
-    text="SHIP $SEP $what $SEP $(fmt_secs "$5")"
-  elif [ "$outcome" = ok ] && [ "$verdict" = HOLD ]; then
-    label=HOLD color="$C_HOLD"
-    k="$(count_findings "$7")"
-    text="HOLD $SEP $what"
-    case "$k" in '' | 0 | *[!0-9]*) ;; 1) text="$text $SEP 1 finding" ;; *) text="$text $SEP $k findings" ;; esac
-    text="$text $SEP $(fmt_secs "$5")"
-  else
-    case "$outcome" in
-      timeout) label=TIMEOUT ;;
-      invalid) label=INVALID ;;
-      abandoned) label=ABANDONED ;;
-      *) label=FAILED ;;
-    esac
-    color="$C_BAD"
-    case "$verdict" in SHIP | HOLD) label="$label (said $verdict)" ;; esac
-    text="$label $SEP $what $SEP $(fmt_secs "$5")"
+# The outcome as a word: SHIP, HOLD, FAILED, TIMEOUT, INVALID, ABANDONED, and for a round
+# that didn't finish ok but printed a verdict, e.g. "FAILED (said SHIP)". The banner and the
+# notification both use it, so they can't disagree.
+outcome_label() { # OUTCOME VERDICT
+  local label
+  if [ "$1" = ok ] && { [ "$2" = SHIP ] || [ "$2" = HOLD ]; }; then
+    printf '%s' "$2"
+    return 0
   fi
+  case "$1" in
+    timeout) label=TIMEOUT ;;
+    invalid) label=INVALID ;;
+    abandoned) label=ABANDONED ;;
+    *) label=FAILED ;;
+  esac
+  case "$2" in SHIP | HOLD) label="$label (said $2)" ;; esac
+  printf '%s' "$label"
+}
+
+# " - 3 findings" style suffix for a HOLD, or nothing (never "0 findings").
+findings_suffix() { # SEPARATOR REVIEW-PATH
+  local k
+  k="$(count_findings "$2")"
+  case "$k" in '' | 0 | *[!0-9]*) ;; 1) printf ' %s 1 finding' "$1" ;; *) printf ' %s %s findings' "$1" "$k" ;; esac
+}
+
+print_banner() { # OUTCOME VERDICT KIND N SECS ERROR REVIEW-PATH
+  local label color text err
+  label="$(outcome_label "$1" "$2")"
+  text="$label $SEP $(kind_word "$3") $4"
+  case "$label" in
+    SHIP) color="$C_SHIP" ;;
+    HOLD)
+      color="$C_HOLD"
+      text="$text$(findings_suffix "$SEP" "$7")"
+      ;;
+    *) color="$C_BAD" ;;
+  esac
+  text="$text $SEP $(fmt_secs "$5")"
   printf '\n%s%s%s\n' "$color" "$(rule_line "$text")" "$C_RESET"
   if [ "$label" != SHIP ] && [ "$label" != HOLD ]; then
     # The first non-empty line of the error, if there is one.

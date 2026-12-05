@@ -84,6 +84,20 @@ rex_call() {
   assert_output $'claude\n--model\nopus\ntwo words'
 }
 
+@test "open: REX_PAIR_NOTIFY is passed on to the review pane only when it is set" {
+  run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  refute_line --partial REX_PAIR_NOTIFY
+  : >"$MOCK_LOG"
+  REX_PAIR_NOTIFY=1 run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_NOTIFY=1
+  run rex_call split
+  refute_line --partial REX_PAIR_NOTIFY
+}
+
 @test "open: defaults to the current folder" {
   cd "$TREPO"
   run "$CR" open
