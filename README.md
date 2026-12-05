@@ -83,7 +83,8 @@ notification and a terminal bell), for example `REX_PAIR_NOTIFY=on rex-pair open
 In Rex, the review pane also reports its state (working, done or error)
 through Rex's program status, so Rex's chrome shows it. It also shows a chip named after its
 reviewer (`codex`, `gemini`, or Claude's ✳ claude), next to the ✳ claude chip Claude Code
-puts on the left pane.
+puts on the left pane. A round sets that chip in whatever Rex pane it runs in, so a
+fallback reviewer's run moves it to the new reviewer.
 
 Sessions you start with plain `claude` are not affected.
 

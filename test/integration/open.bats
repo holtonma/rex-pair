@@ -148,7 +148,7 @@ rex_call() {
   assert_output --partial "rex command is not on PATH"
 }
 
-# The split argv from the last "claude" (the command, not the pane label), joined with |.
+# The split argv from the "claude" command on, joined with |.
 claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude" { k = NR } END { for (i = k; i <= NR; i++) printf "%s|", a[i] }'; }
 
 # ---- --name ---------------------------------------------------------------------------
