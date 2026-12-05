@@ -65,7 +65,7 @@ status_item() { # PRE round|audit N
   fi
   jq -c --arg kind "$2" --argjson n "$3" --argjson alive "$alive" \
     'def str: if type == "string" then . else null end;
-     {kind: $kind, n: $n, outcome: .outcome, verdict: (.verdict | str),
+     {kind: $kind, n: $n, outcome: .outcome, verdict: (.verdict | str), reviewer: (.reviewer | str),
       started_at: (.started_at | str), finished_at: (.finished_at | str), runner_alive: $alive}' "$s"
 }
 
@@ -137,7 +137,8 @@ status_text() {
     (if .gate == "open" then "open"
      elif (.gate_reason // "" | test("the plan file is missing")) then "plan missing"
      else "blocked" end) as $gate |
-    "\(.plan_name | clean)  \(.run | clean)  \(.reviewer | clean)  \($state)  gate: \($gate)" | clean'
+    ((.item.reviewer // null) // .reviewer) as $who |
+    "\(.plan_name | clean)  \(.run | clean)  \($who | clean)  \($state)  gate: \($gate)" | clean'
 }
 
 cmd_status() {

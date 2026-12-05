@@ -275,3 +275,32 @@ pane_cmd() {
   run rex_call new
   refute_line --partial REX_PAIR_PROGRAM_STATUS
 }
+
+@test "open: REX_PAIR_FALLBACK is checked and passed on to the review pane" {
+  REX_PAIR_FALLBACK=claude run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=claude
+  run rex_call split
+  refute_line --partial REX_PAIR_FALLBACK
+  # none goes through as none; empty or unset passes nothing.
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=none run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=none
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK='' run "$CR" open "$TREPO"
+  run rex_call new
+  refute_line --partial REX_PAIR_FALLBACK
+  # Refused, with no rex call: unknown, or the reviewer itself.
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=nosuch run "$CR" open "$TREPO"
+  assert_failure
+  assert_output --partial 'the fallback reviewer nosuch'
+  REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO"
+  assert_failure
+  assert_output --partial 'REX_PAIR_FALLBACK must differ from the reviewer (codex)'
+  run cat "$MOCK_LOG"
+  refute_output --partial -- '--- rex'
+}

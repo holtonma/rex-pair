@@ -137,9 +137,9 @@ What changes, only in that session:
   escape is off, since nobody is there to approve.
 - A `PermissionRequest` hook approves EnterPlanMode, and ExitPlanMode only on SHIP for the
   plan's exact text, never on a skip. Claude runs in `--permission-mode auto`.
-- If the reviewer hits a usage limit, Claude starts a new review with the fallback reviewer
-  (`--fallback NAME`, default `claude`, or `codex` when the reviewer is `claude`;
-  `none` turns it off). A HOLD never switches reviewers.
+- If the reviewer hits a usage limit, the review pane reruns that round on the fallback
+  reviewer, in the same review (`--fallback NAME`, default `claude`, or `codex` when the
+  reviewer is `claude`; `none` turns it off). A HOLD never switches reviewers.
 - After SHIP it implements at once, runs the diff audits, pushes a branch and opens a PR
   with "Your verification steps". Then it takes the next queued `Todo` issue of this repo,
   up to `--max N` issues (default 3).
@@ -202,7 +202,27 @@ printf '%s' "$input" | rex-pair statusline
 | `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
 | `gemini` (experimental) | Gemini CLI policy: an admin policy that allows only file-reading tools; a clean Gemini home; the repo untrusted | no | yes |
 
-Set a default with `REX_PAIR_REVIEWER=claude`.
+Set a default with `REX_PAIR_REVIEWER=claude`. It picks the reviewer when a review starts;
+a review keeps that reviewer, and says so if `REX_PAIR_REVIEWER` later differs.
+
+**Switching reviewers mid-review.** When a reviewer hits its usage limit, switch the review
+instead of starting over:
+
+```sh
+rex-pair review --run RUN --reviewer claude -- PLAN.md          # the next round, on claude
+rex-pair review --diff --run RUN --reviewer claude -- PLAN.md   # or the next audit
+```
+
+The review keeps its ID, numbering and history. The new reviewer starts a fresh session and
+is pointed at the earlier reviews. Each round's status (and `rex-pair wait`, `rex-pair status`
+and the banner) names the reviewer that ran it. The gate counts SHIP from any reviewer for
+the plan's exact text.
+
+**Automatic fallback.** Set `REX_PAIR_FALLBACK=claude` (for example
+`REX_PAIR_FALLBACK=claude rex-pair open`, which checks it and passes it on to the review pane).
+A round or audit that fails on a usage limit is then rerun once, as the next round, on that
+reviewer. The banner says so, and `rex-pair wait` follows the rerun. A second limit, on the
+fallback, ends there.
 
 `gemini` is **experimental**: its read-only setup was checked against the Gemini CLI 0.72
 source, not yet in a live run, so rex-pair refuses it unless `REX_PAIR_ALLOW_UNSANDBOXED=1`.
@@ -214,7 +234,8 @@ longer works for Gemini CLI, and the reviewer doesn't use your `~/.gemini` login
 
 | Variable | Default | |
 |---|---|---|
-| `REX_PAIR_REVIEWER` | `codex` | reviewer for new reviews |
+| `REX_PAIR_REVIEWER` | `codex` | reviewer for new reviews (`review --reviewer` switches an existing one) |
+| `REX_PAIR_FALLBACK` | unset | in the review pane: rerun a round that hits a usage limit on this reviewer, in the same review. `open` checks it and passes it on; `open --greenlight` sets it from `--fallback` |
 | `REX_PAIR_TIMEOUT` | `1200` | seconds per round before the reviewer is stopped |
 | `REX_PAIR_RUBRIC` | built in | your own plan-review instructions |
 | `REX_PAIR_CLAUDE_MODEL` | Claude Code's | model for the `claude` reviewer |

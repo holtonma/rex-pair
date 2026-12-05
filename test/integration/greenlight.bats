@@ -243,7 +243,8 @@ approve_cmd() { jq -r '.hooks.PermissionRequest[] | select(.matcher == "ExitPlan
   assert_line auto
   run rex_call new
   refute_output --partial GREENLIGHT
-  refute_output --partial FALLBACK
+  # Only the fallback, which the review pane uses to rerun a round on a usage limit.
+  assert_line REX_PAIR_FALLBACK=claude
 }
 
 @test "open --greenlight: --fallback and --max reach the env; reviewer claude defaults to codex" {
@@ -335,4 +336,33 @@ claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude"
   assert_equal "$(claude_argv)" 'claude|--permission-mode|auto|--name|gl-task|'
   run rex_call new
   assert_line --index 1 gl-task
+}
+
+@test "open: the review pane gets greenlight's fallback for usage limits, exactly" {
+  cr_install
+  REX_PAIR_FALLBACK=gemini run "$CR" open "$TREPO" --greenlight
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=claude
+  refute_line REX_PAIR_FALLBACK=gemini
+  # --fallback none: nothing for the review pane, whatever open's environment says.
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=claude run "$CR" open "$TREPO" --greenlight --fallback none
+  assert_success
+  run rex_call new
+  refute_line --partial REX_PAIR_FALLBACK
+}
+
+@test "install: greenlight's fallback switches the same review with --reviewer" {
+  cr_install
+  md="$HOME/.claude/CLAUDE.md"
+  run grep -F -- "review --run RUN --reviewer <fallback> --" "$md"
+  assert_success
+  run grep -F -- "review --diff --run RUN --reviewer <fallback> --" "$md"
+  assert_success
+  # shellcheck disable=SC2016 # backticks are the text searched for
+  run grep -o '`fallback:`' "$md"
+  assert_equal "${#lines[@]}" 2
+  run grep -F -- '--start --run NEWID' "$md"
+  assert_failure
 }

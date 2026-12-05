@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # The review pane's display helpers (lib/rex-pair/view.sh) and die's sanitizing.
 
+# shellcheck disable=SC2030,SC2031 # each test sets its own locale
 load '../helpers'
 bats_require_minimum_version 1.5.0
 
@@ -138,4 +139,15 @@ MD
   for bad in '' 'bad name' "$(printf '%033d' 0)" 'é' 'a:b' 'a;b' $'a\nb'; do
     [ -z "$(reviewer_app "$bad")" ] || fail "accepted: $bad"
   done
+}
+
+@test "print_banner: the reviewer after the round, when given" {
+  unset REX_PAIR_COLOR LC_CTYPE LANG COLUMNS
+  export LC_ALL=C
+  style_init
+  run print_banner ok SHIP round 2 63 "" "$BATS_TEST_TMPDIR/none.md" claude
+  assert_line --partial 'SHIP - round 2 - claude - 1m03s'
+  run print_banner failed "" diff 1 5 "usage limit" "$BATS_TEST_TMPDIR/none.md" codex
+  assert_line --partial 'FAILED - audit 1 - codex - 5s'
+  assert_line '    error   usage limit'
 }
