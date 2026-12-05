@@ -92,6 +92,12 @@ Sessions you start with plain `claude` are not affected.
 or how long it has been running, and whether the gate would open now (`--json` for
 scripts).
 
+`rex-pair summary -- PLAN.md` prints a review's history as Markdown for a PR description: the
+base commit, the reviewer (and any switch), a table of rounds and audits with their results
+and finding counts, and each finding's headline. `--run RUN` picks a review other than the
+plan's current one, and `--json` prints the data instead. Headlines are review text, so they
+are printed only as inline code, where GitHub turns nothing into a mention, a link or markup.
+
 ### What Claude does
 
 `install` adds a rule to `~/.claude/CLAUDE.md`. In a `rex-pair open` session it tells Claude
@@ -113,6 +119,7 @@ isn't documented; if your version doesn't show it, the table below still applies
 | A crashed review left a lock or a reviewer behind | `rex-pair stop -- PLAN.md` |
 | End a review that is still running | `rex-pair stop --force -- PLAN.md` |
 | How do my reviews stand? | `rex-pair status` (or `rex-pair status -- PLAN.md`) |
+| The review history, for a PR | `rex-pair summary -- PLAN.md` |
 | What would the gate decide? | `rex-pair check -- PLAN.md` |
 | ...and does it lock again if the plan is edited? (changes nothing) | `rex-pair check --dry-run -- PLAN.md` |
 | Where are this plan's reviews? | `rex-pair dir -- PLAN.md` |

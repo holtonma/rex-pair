@@ -151,3 +151,40 @@ MD
   assert_line --partial 'FAILED - audit 1 - codex - 5s'
   assert_line '    error   usage limit'
 }
+
+@test "count_findings: the bold-number, comma and parenthesis forms count; earlier-finding lines don't" {
+  f="$BATS_TEST_TMPDIR/review.md"
+  cat >"$f" <<'MD'
+**1. Low: bold around the number**
+1. **Low, `file:3`:** a comma after the severity
+**High (very likely a compile error) — a parenthesis**
+### 2. Medium: a heading
+**Low 1: a digit after the severity**
+- **Medium 1 — resolved**
+**High 1 (round 1): open**
+High “quoted” words
+- Earlier 1: High, resolved.
+MD
+  run count_findings "$f"
+  assert_output 4
+  run finding_headlines "$f"
+  assert_equal "${#lines[@]}" 4
+  assert_line --index 0 '**1. Low: bold around the number**'
+  # shellcheck disable=SC2016 # Markdown backticks
+  assert_line --index 1 '1. **Low, `file:3`:** a comma after the severity'
+  assert_line --index 2 '**High (very likely a compile error) — a parenthesis**'
+  assert_line --index 3 '### 2. Medium: a heading'
+  run finding_headlines "$BATS_TEST_TMPDIR/missing.md"
+  assert_output ''
+}
+
+@test "count_findings and finding_headlines: a NUL byte doesn't make the file binary" {
+  f="$BATS_TEST_TMPDIR/review.md"
+  printf '1. **High — one**\n\000\n2. **Low — two**\n' >"$f"
+  run count_findings "$f"
+  assert_output 2
+  run finding_headlines "$f"
+  refute_output --partial 'Binary file'
+  assert_line --index 0 '1. **High — one**'
+  assert_line --index 1 '2. **Low — two**'
+}

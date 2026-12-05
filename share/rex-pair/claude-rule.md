@@ -67,9 +67,10 @@ go back to the loop above and ask as usual.
    the pushed branch. Otherwise skip staging and say so in the PR. If one fails, say so in the
    PR; don't retry or change the command.
 8. Handoff: push the issue branch (never main, never force) and open the PR with `Closes ...`.
-   The PR has the review history, "Decisions made for you", the staging results, and "Your
-   verification steps": what you couldn't check (visual checks, real devices, live third
-   parties). Then `hopper done REF --pr URL` and wait for CI. Never merge.
+   The PR has the review history (`@REX_PAIR@ summary --run RUN -- '<plan path>'` prints it),
+   "Decisions made for you", the staging results, and "Your verification steps": what you
+   couldn't check (visual checks, real devices, live third parties). Then
+   `hopper done REF --pr URL` and wait for CI. Never merge.
 9. Park instead of waiting where the loop above says "ask me" and the case isn't in the
    always-stop list: commit any uncommitted change on the issue's own branch as
    `WIP (parked): <reason>` (never stash, never push), then post the question with
