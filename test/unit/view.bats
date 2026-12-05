@@ -128,3 +128,14 @@ MD
   assert_output none
   assert_equal "$stderr" 'rex-pair: REX_PAIR_NOTIFY must be on, off, desktop or bell; no notification sent.'
 }
+
+@test "reviewer_app: the reviewer's program ID for Rex's chip, or nothing" {
+  [ "$(reviewer_app codex)" = codex ]
+  [ "$(reviewer_app gemini)" = gemini ]
+  [ "$(reviewer_app claude)" = claude-code ]
+  [ "$(reviewer_app a-b.c_d+e)" = a-b.c_d+e ]
+  [ "$(reviewer_app "$(printf '%032d' 0)")" = "$(printf '%032d' 0)" ]
+  for bad in '' 'bad name' "$(printf '%033d' 0)" 'é' 'a:b' 'a;b' $'a\nb'; do
+    [ -z "$(reviewer_app "$bad")" ] || fail "accepted: $bad"
+  done
+}
