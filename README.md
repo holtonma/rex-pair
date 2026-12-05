@@ -111,6 +111,52 @@ isn't documented; if your version doesn't show it, the table below still applies
 
 `rex-pair --help` lists every command.
 
+## Greenlight mode
+
+For unattended runs (overnight, several sessions at once), start a session with
+`--greenlight`. Claude then works queued [Hopper](https://github.com/holtonma/hopper) issues
+end to end and leaves PRs ready for you to verify:
+
+```sh
+rex-pair open ~/git/app --greenlight -- "/hopper work o/app#12"
+```
+
+What changes, only in that session:
+
+- Where Claude would ask you to pick and has a clear recommendation, it takes it and lists
+  it under "Decisions made for you" in the PR.
+- Plan review goes up to 8 rounds, and the gate needs the reviewer's SHIP: the 4-round
+  escape is off, since nobody is there to approve.
+- A `PermissionRequest` hook approves EnterPlanMode, and ExitPlanMode only on SHIP for the
+  plan's exact text, never on a skip. Claude runs in `--permission-mode auto`.
+- If the reviewer hits a usage limit, Claude starts a new review with the fallback reviewer
+  (`--fallback NAME`, default `claude`, or `codex` when the reviewer is `claude`;
+  `none` turns it off). A HOLD never switches reviewers.
+- After SHIP it implements at once, runs the diff audits, pushes a branch and opens a PR
+  with "Your verification steps". Then it takes the next queued `Todo` issue of this repo,
+  up to `--max N` issues (default 3).
+- Staging runs only if the repo's own CLAUDE.md has a section like this:
+
+  ```markdown
+  ## Greenlight
+  staging: make deploy-staging
+  staging checks: make smoke-staging
+  ```
+
+**Always stops**, even in greenlight: merging any PR, pushing to main, force-push, tags,
+releases, production deploys, deleting or overwriting data, anything touching money,
+credentials or secrets, and scope questions. Claude parks the issue (`hopper status REF
+needs-you` with the question, any work committed as `WIP (parked)` on the issue branch)
+and moves on. It never runs `rex-pair skip` or `--dangerously-skip-permissions`; `open
+--greenlight` refuses bypass flags.
+
+Run one greenlight session per repo, and one checkout per session (a `git worktree` for a
+second session on the same repo). Say "stop greenlight" to turn it off for the session.
+
+Greenlight needs the hook that `rex-pair install` adds; `open --greenlight` refuses
+without it. `rex-pair status` in a terminal shows the ordinary gate, so after 4 HOLD rounds
+it can say "open" while a greenlight session's gate still blocks.
+
 ## Status line
 
 `rex-pair statusline` prints one line about this session's review for Claude Code's status
@@ -169,6 +215,7 @@ longer works for Gemini CLI, and the reviewer doesn't use your `~/.gemini` login
 | `REX_PAIR_COLOR` | `auto` | colors in the review pane: `auto` (on a terminal), `always`, `never`; `NO_COLOR` turns them off |
 | `REX_PAIR_NOTIFY` | `off` | when a round finishes: `on` (desktop notification and bell), `desktop`, `bell` or `off`. `open` passes it on to the review pane |
 | `REX_PAIR_NOTIFY_BIN` | `osascript` on macOS, `notify-send` elsewhere | the desktop notifier command |
+| `REX_PAIR_GREENLIGHT` | unset | `1` turns on greenlight mode in a Claude session; `open --greenlight` sets it, with `REX_PAIR_FALLBACK` and `REX_PAIR_GREENLIGHT_MAX` |
 | `REX_PAIR_PROGRAM_STATUS` | `auto` | report the review pane's state to Rex (OSC 7501): `auto` (in a Rex pane on a terminal), `always`, `never` |
 | `REX_PAIR_ALLOW_UNSANDBOXED` | unset | `1` allows the experimental `gemini` reviewer |
 | `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |

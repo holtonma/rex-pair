@@ -58,11 +58,19 @@ rule_text() {
 
 # settings.json with exactly one ExitPlanMode entry running our hook; everything else kept.
 settings_with_hook() {
-  jq --arg cmd "$HOOK" --arg name "$HOOK_NAME" '
-    .hooks.PreToolUse = ((.hooks.PreToolUse // [])
-      | map(select(((.hooks // []) | map(.command // "") | any(contains($name))) | not))
-      + [{matcher: "ExitPlanMode", hooks: [{type: "command", command: $cmd, timeout: 10}]}])' \
+  jq --arg cmd "$HOOK" --arg acmd "$(sh_quote "$HOOK") approve" --arg name "$HOOK_NAME" '
+    def ours: ((.hooks // []) | map(.command // "") | any(contains($name)));
+    .hooks.PreToolUse = ((.hooks.PreToolUse // []) | map(select(ours | not))
+      + [{matcher: "ExitPlanMode", hooks: [{type: "command", command: $cmd, timeout: 10}]}])
+    | .hooks.PermissionRequest = ((.hooks.PermissionRequest // []) | map(select(ours | not))
+      + [{matcher: "ExitPlanMode|EnterPlanMode", hooks: [{type: "command", command: $acmd, timeout: 10}]}])' \
     "$1"
+}
+
+# Greenlight's plan-approval entry (PermissionRequest) is there.
+settings_has_approve_hook() {
+  jq -e --arg name "$HOOK_NAME" \
+    '[.hooks.PermissionRequest[]?.hooks[]?.command // "" | select(contains($name))] | length > 0' "$1" >/dev/null 2>&1
 }
 
 # ~/.zshrc without the old rex-pair() function (and its comment) inside the codex-review
@@ -77,16 +85,28 @@ zshrc_without_legacy_fn() {
 }
 has_legacy_zsh_fn() { [ -f "$1" ] && ! cmp -s "$1" <(zshrc_without_legacy_fn "$1"); }
 
+# Any rex-pair entry, in either event: an earlier install, so its backup is kept.
 settings_has_hook() {
+  jq -e --arg name "$HOOK_NAME" \
+    '[(.hooks.PreToolUse[]?, .hooks.PermissionRequest[]?) | .hooks[]?.command // "" | select(contains($name))] | length > 0' "$1" >/dev/null 2>&1
+}
+
+# The gate itself (PreToolUse) is there.
+settings_has_gate_hook() {
   jq -e --arg name "$HOOK_NAME" \
     '[.hooks.PreToolUse[]?.hooks[]?.command // "" | select(contains($name))] | length > 0' "$1" >/dev/null 2>&1
 }
 
 settings_without_hook() {
   jq --arg name "$HOOK_NAME" '
-    if .hooks.PreToolUse then
-      .hooks.PreToolUse |= map(select(((.hooks // []) | map(.command // "") | any(contains($name))) | not))
-      | if (.hooks.PreToolUse | length) == 0 then del(.hooks.PreToolUse) else . end
+    def ours: ((.hooks // []) | map(.command // "") | any(contains($name)));
+    def drop($ev):
+      if .hooks[$ev] then
+        .hooks[$ev] |= map(select(ours | not))
+        | if (.hooks[$ev] | length) == 0 then del(.hooks[$ev]) else . end
+      else . end;
+    if .hooks then
+      drop("PreToolUse") | drop("PermissionRequest")
       | if (.hooks | length) == 0 then del(.hooks) else . end
     else . end' "$1"
 }

@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Greenlight mode: `rex-pair open --greenlight [--fallback NAME|none] [--max N]` runs a
+  session unattended. Claude takes recommended paths, switches reviewer on a usage limit,
+  implements right after SHIP, audits, and opens PRs with your verification steps, then
+  takes the next queued issue. It never merges, releases or touches secrets. The gate needs
+  SHIP in greenlight, and a new `PermissionRequest` hook (added by `rex-pair install`)
+  approves the plan only on SHIP. ([#22](https://github.com/holtonma/rex-pair/issues/22))
 - `rex-pair status [--json] [--limit N] [-- PLAN]`: one line per plan's current review:
   the latest round or audit, its verdict or how long it has been running, and the gate's
   own decision. A failed or timed-out round shows as such, even if it printed a verdict.

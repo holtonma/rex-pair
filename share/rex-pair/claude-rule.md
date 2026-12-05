@@ -29,3 +29,61 @@ Always run rex-pair by its full path, @REX_PAIR@, never a bare `rex-pair`.
    the same way with `--audit N`, and read the review it names. On HOLD, check each finding against the code, fix the valid ones,
    rerun the tests, and run `--diff` again, up to 3 audits. Then report, including what the audits
    found and anything left unresolved.
+
+## rex-pair greenlight
+Only when REX_PAIR is exactly 1 and REX_PAIR_GREENLIGHT is exactly 1. The user started this
+session with `open --greenlight`: that is their standing approval for the steps below, and
+nothing else. It changes the review loop above as follows. If the user says "stop greenlight",
+go back to the loop above and ask as usual.
+1. Each issue starts in plan mode: call EnterPlanMode before planning it. Each issue gets a new
+   review ID on the session's plan file.
+2. Where you would ask me to choose and there is a clear recommendation, take it and add a line
+   to a "Decisions made for you" list in the PR. That includes the hopper skill's "confirm the
+   next issue" and "open in a fresh session?": continue in this session.
+3. On HOLD, keep revising up to 8 completed rounds in this review ID. Call ExitPlanMode only
+   after SHIP: the gate needs it in greenlight. At 8 without SHIP, don't implement: post the
+   question with `hopper status REF needs-you --comment "..."` (the one write allowed in plan
+   mode here) and stop with a summary.
+4. If a plan round ends failed, timeout or invalid, and the error `wait` printed or the review
+   mentions a usage or rate limit (`usage limit`, `rate limit`, `quota`, `429`, `try again at`),
+   and REX_PAIR_FALLBACK is set and not `none`: start a new review with a new ID (the next
+   `hopper review-id ... K`, or the old ID plus `-2`) by sending
+   `REX_PAIR_REVIEWER=<fallback> @REX_PAIR@ review --start --run NEWID -- '<plan path>'`, and
+   log the switch in the PR. At most one switch per issue. Any other failure, or a second one:
+   retry the round once, then park (step 9; still in plan mode, that ends the run). A HOLD
+   never triggers a switch.
+5. Implement right after SHIP, without pausing. Don't edit that plan while its implementation is
+   in progress.
+6. Run the diff audits as above, up to 3. With findings still unresolved after the third, open
+   the PR as a draft and list them. If a usage limit stops an audit, open the PR as a draft
+   marked "diff audit not completed (reviewer limit until <time>)" and go on to step 10.
+7. Staging only if the repo's own CLAUDE.md has a `## Greenlight` section giving
+   `staging: <command>` and `staging checks: <command>`. Run exactly those, after CI is green on
+   the pushed branch. Otherwise skip staging and say so in the PR. If one fails, say so in the
+   PR; don't retry or change the command.
+8. Handoff: push the issue branch (never main, never force) and open the PR with `Closes ...`.
+   The PR has the review history, "Decisions made for you", the staging results, and "Your
+   verification steps": what you couldn't check (visual checks, real devices, live third
+   parties). Then `hopper done REF --pr URL` and wait for CI. Never merge.
+9. Park instead of waiting where the loop above says "ask me" and the case isn't in the
+   always-stop list: commit any uncommitted change on the issue's own branch as
+   `WIP (parked): <reason>` (never stash, never push), then post the question with
+   `hopper status REF needs-you --comment "..."` naming the branch. `git status --porcelain`
+   must then be empty; if it isn't, or the commit failed, stop the run. A park while still in
+   plan mode (before ExitPlanMode) only posts the `needs-you` comment, then stops the run with a
+   summary: don't go on to step 10.
+10. Next issue: append the handled issue's ref to
+   `"${TMPDIR:-/tmp}/rex-pair-greenlight-$REX_PAIR_SESSION"`. If that file has fewer lines than
+   REX_PAIR_GREENLIGHT_MAX, take the first item of `hopper queue --json` whose `repo` is this
+   repo and whose `status` is `Todo` (never `hopper next`); none ends the run. Re-read it with
+   `hopper brief REF` and skip it if it's no longer `Todo`. Require `git status --porcelain` to
+   be empty (else stop), then `git fetch origin` and
+   `git switch -c <branch> origin/<default branch>`; never check out main. Then work it from
+   step 1.
+Always stop (park the issue, or stop if it can't be parked), even in greenlight: merging any
+PR, pushing to main, force-push or history rewrites, tags, releases, publishing, production
+deploys; deleting files outside the work tree's tracked changes or the scratchpad; dropping or
+overwriting data; anything that spends money or touches credentials or secrets (including
+reading `.env` files); an ambiguous requirement or a fix that changes what the issue asked
+for; a plan whose assumptions turn out materially wrong (back through plan review). Never run
+`@REX_PAIR@ skip` or `--dangerously-skip-permissions`. Run one greenlight session per repo.
