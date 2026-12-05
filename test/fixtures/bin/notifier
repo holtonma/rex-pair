@@ -4,6 +4,7 @@
 #   MOCK_NOTIFY_SLEEP  hang this many seconds (exec sleep, so the logged pid is the sleeper)
 #   MOCK_NOTIFY_CHILD  with MOCK_NOTIFY_SLEEP: act as a wrapper instead, whose child sleeps
 #                      (logged as "child N") while the mock waits for it
+#   MOCK_NOTIFY_NOTERM with MOCK_NOTIFY_SLEEP: ignore SIGTERM (kept across the exec)
 #   MOCK_NOTIFY_EXIT   exit status (default 0)
 set -u
 if [ -n "${MOCK_LOG:-}" ]; then
@@ -18,5 +19,6 @@ if [ -n "${MOCK_NOTIFY_SLEEP:-}" ] && [ -n "${MOCK_NOTIFY_CHILD:-}" ]; then
   printf 'child %s\n' "$!" >>"$MOCK_LOG"
   wait
 fi
+[ -n "${MOCK_NOTIFY_NOTERM:-}" ] && trap '' TERM
 [ -n "${MOCK_NOTIFY_SLEEP:-}" ] && exec sleep "$MOCK_NOTIFY_SLEEP"
 exit "${MOCK_NOTIFY_EXIT:-0}"

@@ -134,6 +134,18 @@ bells() { printf '%s' "$output" | tr -cd '\a' | wc -c | tr -d ' '; }
   if kill -0 "$child" 2>/dev/null; then fail "the wrapper's child ($child) is still running"; fi
 }
 
+@test "notify: a notifier that ignores TERM is killed, and the round finishes" {
+  start=$SECONDS
+  REX_PAIR_NOTIFY=desktop REX_PAIR_TEST_NOTIFY_WAIT=5 MOCK_NOTIFY_SLEEP=30 MOCK_NOTIFY_NOTERM=1 \
+    MOCK_VERDICT=SHIP cr_start rev-notify-10
+  assert_success
+  [ $((SECONDS - start)) -lt 15 ] || fail "the round waited for the notifier"
+  pid="$(sed -n 's/^pid //p' "$MOCK_LOG" | head -n 1)"
+  [ -n "$pid" ] || fail "the notifier never ran"
+  if kill -0 "$pid" 2>/dev/null; then fail "the notifier ($pid) is still running"; fi
+  refute_output --partial Killed
+}
+
 @test "notify: no notifier found is one line, and the round still finishes" {
   REX_PAIR_NOTIFY=desktop REX_PAIR_NOTIFY_BIN="$BATS_TEST_TMPDIR/missing" MOCK_VERDICT=SHIP \
     cr_start rev-notify-09

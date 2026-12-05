@@ -20,7 +20,7 @@ notify_mode() {
 
 # Run a notifier command in its own process group, with no input, no output and no stray
 # file descriptors, and wait for it at most REX_PAIR_TEST_NOTIFY_WAIT tenths of a second
-# (default 5 s). After that, end the whole group, so a hung notifier, or a wrapper's
+# (default 5 s). After that, end the whole group (TERM, then KILL), so a hung notifier, or a wrapper's
 # children, can't hold the pane.
 notify_run() { # COMMAND ARG...
   local pid i=0 limit="${REX_PAIR_TEST_NOTIFY_WAIT:-50}"
@@ -34,6 +34,13 @@ notify_run() { # COMMAND ARG...
     i=$((i + 1))
   done
   kill -TERM -- "-$pid" 2>/dev/null
+  # One that ignores TERM gets about a second more, then KILL, so wait can't block.
+  i=0
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 10 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  kill -KILL -- "-$pid" 2>/dev/null
   wait "$pid" 2>/dev/null
   return 0
 }
