@@ -44,19 +44,24 @@ go back to the loop above and ask as usual.
    after SHIP: the gate needs it in greenlight. At 8 without SHIP, don't implement: post the
    question with `hopper status REF needs-you --comment "..."` (the one write allowed in plan
    mode here) and stop with a summary.
-4. If a plan round ends failed, timeout or invalid, and the error `wait` printed or the review
-   mentions a usage or rate limit (`usage limit`, `rate limit`, `quota`, `429`, `try again at`),
-   and REX_PAIR_FALLBACK is set and not `none`: start a new review with a new ID (the next
-   `hopper review-id ... K`, or the old ID plus `-2`) by sending
-   `REX_PAIR_REVIEWER=<fallback> @REX_PAIR@ review --start --run NEWID -- '<plan path>'`, and
-   log the switch in the PR. At most one switch per issue. Any other failure, or a second one:
-   retry the round once, then park (step 9; still in plan mode, that ends the run). A HOLD
-   never triggers a switch.
+4. If `wait` printed `fallback:`, the review pane already reran the round on the fallback
+   reviewer in the same review ID: that was the switch; log it in the PR. Otherwise, if a plan
+   round ends failed, timeout or invalid, and the error `wait` printed or the review mentions a
+   usage or rate limit (`usage limit`, `rate limit`, `quota`, `429`, `try again at`), and
+   REX_PAIR_FALLBACK is set, not `none`, and not already the review's reviewer (the
+   `reviewer:` line `wait` printed): switch this review by sending
+   `@REX_PAIR@ review --run RUN --reviewer <fallback> -- '<plan path>'` (same ID), and log the
+   switch in the PR. At most one switch per issue. Any other failure, or a second one: retry
+   the round once, then park (step 9; still in plan mode, that ends the run). A HOLD never
+   triggers a switch.
 5. Implement right after SHIP, without pausing. Don't edit that plan while its implementation is
    in progress.
 6. Run the diff audits as above, up to 3. With findings still unresolved after the third, open
-   the PR as a draft and list them. If a usage limit stops an audit, open the PR as a draft
-   marked "diff audit not completed (reviewer limit until <time>)" and go on to step 10.
+   the PR as a draft and list them. If a usage limit stops an audit: when `wait` printed
+   `fallback:` or the review's reviewer is already the fallback, open the PR as a draft marked
+   "diff audit not completed (reviewer limit until <time>)" and go on to step 10; otherwise
+   first send `@REX_PAIR@ review --diff --run RUN --reviewer <fallback> -- '<plan path>'`
+   (same ID, log it in the PR), and open the draft only if that audit hits a limit too.
 7. Staging only if the repo's own CLAUDE.md has a `## Greenlight` section giving
    `staging: <command>` and `staging checks: <command>`. Run exactly those, after CI is green on
    the pushed branch. Otherwise skip staging and say so in the PR. If one fails, say so in the

@@ -116,7 +116,8 @@ fmt_secs() { # SECONDS
 }
 
 # "━━━ TEXT ━━━…", one column narrower than the terminal so it never wraps. TEXT is built
-# only from fixed words and numbers, so its length is its width.
+# only from fixed words, numbers and reviewer names (a-z, 0-9 and -, as load_reviewer
+# requires), so its length is its width.
 rule_line() { # TEXT
   local line n
   line="$RULE_CH$RULE_CH$RULE_CH $1 "
@@ -165,10 +166,11 @@ findings_suffix() { # SEPARATOR REVIEW-PATH
   case "$k" in '' | 0 | *[!0-9]*) ;; 1) printf ' %s 1 finding' "$1" ;; *) printf ' %s %s findings' "$1" "$k" ;; esac
 }
 
-print_banner() { # OUTCOME VERDICT KIND N SECS ERROR REVIEW-PATH
+print_banner() { # OUTCOME VERDICT KIND N SECS ERROR REVIEW-PATH [REVIEWER]
   local label color text err
   label="$(outcome_label "$1" "$2")"
   text="$label $SEP $(kind_word "$3") $4"
+  [ -n "${8:-}" ] && text="$text $SEP $(clean_text "$8")"
   case "$label" in
     SHIP) color="$C_SHIP" ;;
     HOLD)

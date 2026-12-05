@@ -32,7 +32,7 @@ banner_line() { printf '%s\n' "$output" | grep -E "^=== $1" | head -n 1; }
 
 @test "view: SHIP banner with a duration, then the review path" {
   MOCK_VERDICT=SHIP cr_start rev-view-0002
-  assert_line --regexp '^=== SHIP - round 1 - [0-9]+s ='
+  assert_line --regexp '^=== SHIP - round 1 - codex - [0-9]+s ='
   assert_line "    review  $(run_dir rev-view-0002)/round-1.review.md"
 }
 
@@ -41,10 +41,10 @@ banner_line() { printf '%s\n' "$output" | grep -E "^=== $1" | head -n 1; }
   printf '%s\n' '- **Finding 1 — Resolved:** old' '1. **High — a**' '2. **Medium — b**' \
     '3. **Low — c**' '' 'VERDICT: HOLD' >"$body"
   MOCK_BODY_FILE="$body" cr_start rev-view-0003
-  assert_line --regexp '^=== HOLD - round 1 - 3 findings - [0-9]+s ='
+  assert_line --regexp '^=== HOLD - round 1 - codex - 3 findings - [0-9]+s ='
   printf '%s\n' 'Nothing structured.' '' 'VERDICT: HOLD' >"$body"
   MOCK_BODY_FILE="$body" cr_round rev-view-0003
-  assert_line --regexp '^=== HOLD - round 2 - [0-9]+s ='
+  assert_line --regexp '^=== HOLD - round 2 - codex - [0-9]+s ='
   refute_output --partial '0 findings'
 }
 

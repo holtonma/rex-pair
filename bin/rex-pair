@@ -102,6 +102,8 @@ Usage:
   rex-pair review --run RUN -- PLAN           run the next round of review RUN
   rex-pair review --diff --run RUN [--base REF] -- PLAN
                                               audit the implemented changes against PLAN
+  rex-pair review ... --reviewer NAME         with --start, the reviewer; later, switch review
+                                              RUN to NAME from this round on (fresh session)
   rex-pair wait --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
                                               wait for that round or audit; print how it ended
   rex-pair next --run RUN (--round | --audit) -- PLAN
@@ -140,7 +142,8 @@ Environment:
   REX_PAIR_NOTIFY_BIN    the notifier command (default osascript on macOS, notify-send
                          elsewhere)
   REX_PAIR_GREENLIGHT=1  greenlight mode for a Claude session (open --greenlight sets it)
-  REX_PAIR_FALLBACK      greenlight's reviewer for a usage limit (open --fallback sets it)
+  REX_PAIR_FALLBACK      in the review pane: rerun a round that hits a usage limit on this
+                         reviewer (open passes it on; open --greenlight --fallback sets it)
   REX_PAIR_GREENLIGHT_MAX  issues a greenlight session handles (open --max sets it)
   REX_PAIR_PROGRAM_STATUS  tell Rex the review pane's state (working, done, error):
                          auto (in a Rex pane on a terminal), always, never
@@ -150,11 +153,16 @@ EOF
 
 # ---- Commands ---------------------------------------------------------------------------
 cmd_review() {
-  local mode="round" run="" base=""
+  local mode="round" run="" base="" want=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --start) mode="start" ;;
       --diff) mode="diff" ;;
+      --reviewer)
+        [ $# -ge 2 ] || die "--reviewer needs a reviewer name."
+        shift
+        want="$1"
+        ;;
       --run)
         [ $# -ge 2 ] || die "--run needs a review ID."
         shift
@@ -185,8 +193,9 @@ cmd_review() {
     *) begin_attempt "$run" round ;;
   esac
 
+  local rc=0
   if [ "$mode" = start ]; then
-    local repo reviewer="${REX_PAIR_REVIEWER:-codex}"
+    local repo reviewer="${want:-${REX_PAIR_REVIEWER:-codex}}"
     load_reviewer "$reviewer"
     reviewer_check
     [ -n "${REX_PAIR_REPO:-}" ] || die "REX_PAIR_REPO is not set (rex-pair open sets it). Set it to the repo the reviewer should read."
@@ -208,18 +217,58 @@ cmd_review() {
     # A skip from before any review ends once a review exists, even if its state is lost later.
     rm -f "$PLANDIR"/skip-*
     printf 'rex-pair: review %s of %s (reviewer: %s)\n  files: %s\n' "$run" "$(clean_text "$REAL")" "$reviewer" "$PLANDIR/runs/$run"
-    run_round "$run" round
-    return
+    run_round "$run" round || rc=$?
+    review_fallback "$run" round
+    return "$rc"
   fi
 
-  [ -f "$PLANDIR/runs/$run/run.json" ] || die "no review $run for this plan; start one with --start."
+  local rd="$PLANDIR/runs/$run" cur
+  [ -f "$rd/run.json" ] || die "no review $run for this plan; start one with --start."
   [ "$(current_run)" = "$run" ] || die "review $run is not this plan's current review; start a new one with --start."
-  load_reviewer "$(jq -r '.reviewer // "codex"' "$PLANDIR/runs/$run/run.json")"
-  reviewer_check
-  take_lock
-  trap drop_lock EXIT
-  recover "$PLANDIR/runs/$run"
-  run_round "$run" "$mode" "$base"
+  cur="$(jq -r '.reviewer // "codex"' "$rd/run.json")"
+  if [ -n "$want" ] && [ "$want" != "$cur" ]; then
+    # Checked before anything changes: an unknown or unusable reviewer leaves the run as it is.
+    load_reviewer "$want"
+    reviewer_check
+    take_lock
+    trap drop_lock EXIT
+    recover "$rd"
+    switch_reviewer "$rd" "$want" "${REX_PAIR_SWITCH_REASON:-asked}" "$mode-$(next_number "$run" "$mode")"
+    printf 'rex-pair: review %s switches from %s to %s (fresh session; it reads the earlier reviews).\n' "$run" "$cur" "$want"
+  else
+    [ -z "$want" ] && reviewer_mismatch_note "$rd" "$run" "$cur"
+    load_reviewer "$cur"
+    reviewer_check
+    take_lock
+    trap drop_lock EXIT
+    recover "$rd"
+  fi
+  run_round "$run" "$mode" "$base" || rc=$?
+  review_fallback "$run" "$mode"
+  return "$rc"
+}
+
+# REX_PAIR_REVIEWER only picks the reviewer at --start; say so when it differs from the
+# run's, rather than ignoring it. Not for a reviewer this run switched away from: the
+# review pane keeps open's starting reviewer in its environment.
+reviewer_mismatch_note() { # RD RUN CURRENT
+  local env="${REX_PAIR_REVIEWER:-}"
+  [ -n "$env" ] && [ "$env" != "$3" ] || return 0
+  jq -e --arg r "$env" '(.switches // []) | any(.from == $r)' "$1/run.json" >/dev/null 2>&1 && return 0
+  printf 'rex-pair: review %s uses %s; REX_PAIR_REVIEWER=%s only picks the reviewer at --start. To switch: %s\n' \
+    "$2" "$3" "$(clean_text "$env")" "$(cmd_for review --run "$2" --reviewer "$(sh_quote "$env")")" >&2
+}
+
+# After a round that hit a usage limit with a usable fallback (see fallback_decide): run
+# the next one on the fallback, in this same review. Its status, banner and lock are done.
+# REX_PAIR_FALLBACK=none ends the chain, so a second limit can't switch back.
+review_fallback() { # RUN round|diff
+  [ -n "$FALLBACK_TO" ] || return 0
+  trap - EXIT INT TERM HUP
+  local args=(review)
+  [ "$2" = diff ] && args=(review --diff --base "$BASE")
+  exec env REX_PAIR_FALLBACK=none "REX_PAIR_SWITCH_REASON=usage limit" \
+    "$REX_PAIR_SELF" "${args[@]}" --run "$1" --reviewer "$FALLBACK_TO" -- "$REAL"
 }
 
 cmd_skip() {

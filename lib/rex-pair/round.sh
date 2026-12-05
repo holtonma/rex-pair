@@ -9,7 +9,7 @@
 
 RD="" PRE="" N="" KIND="" STATUS_FINAL="" PGID="" PGID_START="" VIEW_PID="" WATCH_PID=""
 STARTED="" HEAD="" DIRTY="" PLAN_SHA="" REPO="" BASE="" BASE_COMMIT="" REVIEWER_ERROR=""
-SCRATCH="" SCRATCH_LEFT="" START_EPOCH=""
+SCRATCH="" SCRATCH_LEFT="" START_EPOCH="" FALLBACK_TO=""
 
 git_head() { git -C "$1" rev-parse HEAD 2>/dev/null || printf 'none'; }
 git_dirty() {
@@ -34,6 +34,7 @@ write_status() { # outcome verdict exit_code
     --arg session "$(jq -r '.session // ""' "$RD/run.json")" \
     --arg stderr "$(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" \
     --arg error "$REVIEWER_ERROR" --arg scratch_left "$SCRATCH_LEFT" \
+    --arg fallback "$FALLBACK_TO" --argjson next "$((N + 1))" \
     '{round: $round, kind: $kind, outcome: $outcome,
       verdict: (if $verdict == "" then null else $verdict end),
       exit_code: (if $code == "" then null else ($code | tonumber) end),
@@ -47,7 +48,8 @@ write_status() { # outcome verdict exit_code
       plan_sha: $plan_sha, review_sha: $review_sha, reviewer: $reviewer,
       session: (if $session == "" then null else $session end),
       error: (if $error == "" then null else $error end), stderr_tail: $stderr}
-     + (if $scratch_left == "" then {} else {scratch_left: $scratch_left} end)' |
+     + (if $scratch_left == "" then {} else {scratch_left: $scratch_left} end)
+     + (if $fallback == "" then {} else {fallback: {reviewer: $fallback, next: $next}} end)' |
     publish "$PRE.status.json"
 }
 
@@ -69,7 +71,7 @@ on_exit() {
       err="$REVIEWER_ERROR"
       [ -n "$err" ] || err="$(awk 'NF { l = $0 } END { print l }' "$PRE.stderr.txt" 2>/dev/null)"
       [ -n "$err" ] || err="stopped before the review finished"
-      print_banner failed "" "$KIND" "$N" "$(($(date +%s) - ${START_EPOCH:-0}))" "$err" "$PRE.review.md" 2>/dev/null
+      print_banner failed "" "$KIND" "$N" "$(($(date +%s) - ${START_EPOCH:-0}))" "$err" "$PRE.review.md" "${REVIEWER_NAME:-}" 2>/dev/null
       program_status error
       # Its own warnings (a bad REX_PAIR_NOTIFY, no notifier) still reach the pane.
       notify_round failed "" "$KIND" "$N" "${REAL##*/}" "$PRE.review.md"
@@ -111,8 +113,56 @@ parse_verdict() {
   esac
 }
 
+# Whether text from a failed round says the reviewer hit a usage or rate limit. The same
+# terms as the greenlight rule.
+usage_limited() { # TEXT
+  printf '%s\n' "$1" | LC_ALL=C grep -Eiq 'usage limit|rate limit|quota|try again at|(^|[^0-9])429([^0-9]|$)'
+}
+
+# Whether a round that just ended should be rerun on REX_PAIR_FALLBACK: it failed (or gave
+# no verdict, with an error event) on a usage limit, and the fallback is a different,
+# usable reviewer. Sets FALLBACK_TO (empty: no rerun) and FALLBACK_NOTE (a banner line).
+# The fallback is checked in a subshell, so this round's adapter stays loaded.
+FALLBACK_NOTE=""
+fallback_decide() { # OUTCOME
+  FALLBACK_TO="" FALLBACK_NOTE=""
+  local text fb why
+  case "$1" in
+    failed) text="$REVIEWER_ERROR
+$(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" ;;
+    invalid) text="$REVIEWER_ERROR" ;;
+    *) return 0 ;;
+  esac
+  [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || return 0
+  usage_limited "$text" || return 0
+  fb="${REX_PAIR_FALLBACK:-}"
+  case "$fb" in '' | none) return 0 ;; esac
+  [ "$fb" = "$REVIEWER_NAME" ] && return 0
+  if why="$( (load_reviewer "$fb" && reviewer_check) 2>&1 >/dev/null)"; then
+    FALLBACK_TO="$fb"
+    FALLBACK_NOTE="usage limit on $REVIEWER_NAME: rerunning as $(kind_word "$KIND") $((N + 1)) on $fb"
+  else
+    why="$(printf '%s\n' "$why" | awk 'NF { print; exit }' | head -c 200)"
+    FALLBACK_NOTE="usage limit on $REVIEWER_NAME; fallback $(clean_text "$fb") is unavailable: $(clean_text "${why:-its check failed}")"
+  fi
+  return 0
+}
+
+# Move run RD to reviewer NAME before the round named BEFORE (round-N or diff-N): a fresh
+# session (sessions belong to one CLI), and the switch kept in run.json's history.
+switch_reviewer() { # RD NAME REASON BEFORE
+  local from
+  from="$(jq -r '.reviewer // "codex"' "$1/run.json")"
+  jq --arg to "$2" --arg from "$from" --arg reason "$3" --arg before "$4" --arg at "$(now)" \
+    '.reviewer = $to | .session = null
+     | .switches = ((.switches // []) + [{from: $from, to: $to, at: $at, before: $before, reason: $reason}])' \
+    "$1/run.json" | publish "$1/run.json"
+}
+
 build_prompt() { # writes $PRE.prompt.txt
-  local k=1 rubric
+  local k=1 rubric switched
+  switched="$(jq -r '(.switches // []) | length' "$RD/run.json" 2>/dev/null)"
+  case "$switched" in '' | *[!0-9]*) switched=0 ;; esac
   if [ "$KIND" = diff ]; then
     {
       cat "$SHARE_DIR/rubric-diff.md"
@@ -123,9 +173,22 @@ build_prompt() { # writes $PRE.prompt.txt
       printf '  plus a list of new untracked files to read in the repo)\n'
       printf -- '- Repository: %s (HEAD %s)\n' "$REPO" "$HEAD"
       if [ "$N" -gt 1 ]; then
-        printf 'Your earlier audits:\n'
+        if [ "$switched" -gt 0 ]; then
+          printf 'Earlier audits, some by another reviewer (read them):\n'
+        else
+          printf 'Your earlier audits:\n'
+        fi
         while [ "$k" -lt "$N" ]; do
           [ -f "$RD/diff-$k.review.md" ] && printf '  %s\n' "$RD/diff-$k.review.md"
+          k=$((k + 1))
+        done
+      fi
+      # A reviewer new to this review has none of the plan rounds' context.
+      if [ "$switched" -gt 0 ]; then
+        k=1
+        printf "The plan's review rounds:\n"
+        while [ -f "$RD/round-$k.status.json" ]; do
+          [ -f "$RD/round-$k.review.md" ] && printf '  %s\n' "$RD/round-$k.review.md"
           k=$((k + 1))
         done
       fi
@@ -140,7 +203,11 @@ build_prompt() { # writes $PRE.prompt.txt
     printf '\n\n---\nRound %s. The plan to review is this frozen copy (read it, do not edit anything): %s\n' "$N" "$PRE.plan.md"
     printf 'Repository: %s (HEAD %s)\n' "$REPO" "$HEAD"
     if [ "$N" -gt 1 ]; then
-      printf 'Your earlier reviews in this session:\n'
+      if [ "$switched" -gt 0 ]; then
+        printf 'Earlier reviews in this review, some by another reviewer (read them):\n'
+      else
+        printf 'Your earlier reviews in this session:\n'
+      fi
       while [ "$k" -lt "$N" ]; do
         [ -f "$RD/round-$k.review.md" ] && printf '  %s\n' "$RD/round-$k.review.md"
         k=$((k + 1))
@@ -306,12 +373,15 @@ run_round() { # RUN [round|diff] [BASE-REF]
   else
     outcome=ok
   fi
+  # Decided before the final status, so a waiter never sees the failure without its fallback.
+  fallback_decide "$outcome"
   write_status "$outcome" "$verdict" "$code"
   STATUS_FINAL=1
   drop_lock
   local err="$REVIEWER_ERROR"
   [ -n "$err" ] || err="$(awk 'NF { l = $0 } END { print l }' "$PRE.stderr.txt" 2>/dev/null)"
-  print_banner "$outcome" "$verdict" "$KIND" "$N" "$(($(date +%s) - START_EPOCH))" "$err" "$PRE.review.md"
+  print_banner "$outcome" "$verdict" "$KIND" "$N" "$(($(date +%s) - START_EPOCH))" "$err" "$PRE.review.md" "$REVIEWER_NAME"
+  [ -n "$FALLBACK_NOTE" ] && printf '    fallback %s\n' "$FALLBACK_NOTE"
   if [ "$outcome" = ok ]; then program_status "done"; else program_status error; fi
   notify_round "$outcome" "$verdict" "$KIND" "$N" "${REAL##*/}" "$PRE.review.md" || true
   [ "$outcome" = ok ]

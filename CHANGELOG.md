@@ -12,6 +12,13 @@ All notable changes to this project are documented here. The format follows
   fallback moves the chip to the new reviewer. `REX_PAIR_PROGRAM_STATUS=never` turns it off,
   and `open` now passes that setting on to the review pane.
   ([#14](https://github.com/holtonma/rex-pair/issues/14))
+- `rex-pair review --run RUN --reviewer NAME`: switch a review to another reviewer from the
+  next round or audit on, keeping its ID, numbering and history; the new reviewer starts a
+  fresh session and reads the earlier reviews. `REX_PAIR_REVIEWER` that disagrees with a
+  review's reviewer is no longer ignored silently. With `REX_PAIR_FALLBACK` set, a round that
+  fails on a usage limit is rerun on that reviewer in the same review, and `wait` follows it.
+  `wait`, `status` and the banner name each round's reviewer. Greenlight switches the same
+  review instead of starting a new one. ([#28](https://github.com/holtonma/rex-pair/issues/28))
 - `rex-pair open --name NAME`: labels the Rex session and names Claude's session after the
   task (e.g. `golfmajors-siteindexing`), so sessions on one repo are easy to tell apart.
   ([#24](https://github.com/holtonma/rex-pair/issues/24))

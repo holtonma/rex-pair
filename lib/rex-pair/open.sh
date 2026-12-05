@@ -87,6 +87,14 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
     # shellcheck disable=SC2016 # expanded by that sh, from its own arguments
     chip=(/bin/sh -c 'printf "\033]7501;state=idle:app=%s\033\134" "$1"; shift; exec "$@"' rex-pair-pane "$app")
   fi
+  # The review pane reruns a round that hits a usage limit on REX_PAIR_FALLBACK. With
+  # greenlight, exactly its checked --fallback (none: nothing); otherwise, this one, checked.
+  if [ "$green" = 1 ]; then
+    [ "$GL_FALLBACK" = none ] || paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$GL_FALLBACK")
+  elif [ -n "${REX_PAIR_FALLBACK:-}" ]; then
+    [ "$REX_PAIR_FALLBACK" = none ] || fallback_check "$reviewer" "$REX_PAIR_FALLBACK" REX_PAIR_FALLBACK
+    paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$REX_PAIR_FALLBACK")
+  fi
   out="$(rex new "$name" -c "$repo" --window review --interactive --json -- \
     env "${LEGACY_ENV_UNSET[@]}" -u REX_PAIR \
     REX_PAIR_REPO="$repo" REX_PAIR_REVIEWER="$reviewer" ${paneenv[@]+"${paneenv[@]}"} \
@@ -126,12 +134,18 @@ greenlight_setup() { # REVIEWER FALLBACK MAX
     if [ "$1" = claude ]; then GL_FALLBACK=codex; else GL_FALLBACK=claude; fi
   fi
   [ "$GL_FALLBACK" = none ] && return 0
-  [ "$GL_FALLBACK" != "$1" ] ||
-    die "--fallback must differ from the reviewer ($1). Choose one of: $(available_reviewers), or none."
+  fallback_check "$1" "$GL_FALLBACK" --fallback
+}
+
+# A fallback reviewer must be another reviewer that can run here. SOURCE says where it came
+# from (--fallback or REX_PAIR_FALLBACK), for the message.
+fallback_check() { # REVIEWER FALLBACK SOURCE
+  [ "$2" != "$1" ] ||
+    die "$3 must differ from the reviewer ($1). Choose one of: $(available_reviewers), or none."
   # Load and check it in a subshell, so this shell keeps the main reviewer's adapter.
   local why
-  why="$( (load_reviewer "$GL_FALLBACK" && reviewer_check) 2>&1 >/dev/null)" ||
-    die "the fallback reviewer $GL_FALLBACK can't run here (${why#rex-pair: }). Choose another with --fallback, or none."
+  why="$( (load_reviewer "$2" && reviewer_check) 2>&1 >/dev/null)" ||
+    die "the fallback reviewer $2 can't run here (${why#rex-pair: }). Choose another with $3, or none."
 }
 
 # Refuse any permission bypass; note whether a permission mode was given (GL_HAS_MODE).

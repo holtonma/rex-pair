@@ -94,11 +94,28 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
   valid_run "$run"
   resolve_plan "${1:-}"
 
-  local rd="$PLANDIR/runs/$run" pre s outcome err t=0 seen_failure="" since
+  local rd="$PLANDIR/runs/$run" pre s outcome err t=0 seen_failure="" since fb="" fb_t=0 fb_n
+  local fb_limit="${REX_PAIR_TEST_FALLBACK_WAIT:-60}"
+  case "$fb_limit" in '' | *[!0-9]*) fb_limit=60 ;; esac
   pre="$rd/$kind-$n"
   s="$pre.status.json"
   since="$(date +%s)"
   while :; do
+    # Following a fallback: only the next round on the fallback reviewer counts. If it
+    # doesn't appear soon after, the rerun never started (it lost the lock, say).
+    if [ -n "$fb" ] && ! [ "$(jq -r '.reviewer // empty' "$s" 2>/dev/null)" = "$fb" ]; then
+      if err="$(attempt_failed "$run" "$kind" "$n" "$since")"; then
+        printf 'rex-pair: fallback %s-%s on %s did not start: %s\n' "$kind" "$n" "$fb" "$err"
+        return 1
+      fi
+      if [ "$fb_t" -ge "$fb_limit" ] || [ "$t" -ge "$limit" ]; then
+        printf 'rex-pair: fallback %s-%s on %s did not start.\n' "$kind" "$n" "$fb"
+        return 1
+      fi
+      sleep 2
+      t=$((t + 2)) fb_t=$((fb_t + 2))
+      continue
+    fi
     # Checked first: `--start` with an ID that's already used fails as round 1 while an
     # older review's round-1 status exists, and that old result must not be reported.
     if err="$(attempt_failed "$run" "$kind" "$n" "$since")"; then
@@ -112,6 +129,16 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
       seen_failure=""
       outcome="$(jq -r '.outcome // empty' "$s" 2>/dev/null)"
       if [ -n "$outcome" ] && [ "$outcome" != running ]; then
+        # A usage limit, rerun on the fallback reviewer in the same review: wait for that.
+        fb_n="$(jq -r '.fallback.next // empty' "$s" 2>/dev/null)"
+        if [ -z "$fb" ] && [ "$fb_n" = "$((n + 1))" ]; then
+          fb="$(jq -r '.fallback.reviewer // empty' "$s" 2>/dev/null)"
+          printf 'fallback: %s %s failed on %s (usage limit); %s %s runs on %s\n' \
+            "$(kind_word "$kind")" "$n" "$(clean_text "$(jq -r '.reviewer // "?"' "$s")")" \
+            "$(kind_word "$kind")" "$fb_n" "$(clean_text "$fb")"
+          n="$fb_n" pre="$rd/$kind-$fb_n" s="$rd/$kind-$fb_n.status.json" seen_failure=""
+          continue
+        fi
         wait_report "$pre"
         return
       fi
@@ -146,6 +173,7 @@ wait_report() { # PRE
   verdict="$(jq -r '.verdict // empty' "$s")"
   printf 'outcome: %s\n' "$outcome"
   printf 'verdict: %s\n' "${verdict:-none}"
+  printf 'reviewer: %s\n' "$(clean_text "$(jq -r '.reviewer // "unknown"' "$s")")"
   printf 'status: %s\n' "$s"
   [ -f "$1.review.md" ] && printf 'review: %s\n' "$1.review.md"
   if [ "$outcome" != ok ]; then
