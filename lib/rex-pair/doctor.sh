@@ -61,7 +61,7 @@ cmd_doctor() {
       doc_fail "the hook $HOOK is out of date or points at another rex-pair: run $(sh_quote "$REX_PAIR_SELF") install"
     fi
   fi
-  if [ -f "$SETTINGS" ] && settings_has_hook "$SETTINGS"; then
+  if [ -f "$SETTINGS" ] && settings_has_gate_hook "$SETTINGS"; then
     doc_ok "settings.json runs the hook before ExitPlanMode"
   else
     doc_fail "$SETTINGS has no rex-pair hook: run $(sh_quote "$REX_PAIR_SELF") install"

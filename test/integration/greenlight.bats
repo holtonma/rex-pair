@@ -177,6 +177,19 @@ approve_cmd() { jq -r '.hooks.PermissionRequest[] | select(.matcher == "ExitPlan
   assert_equal "$(jq -c . "$SETTINGS")" "$(printf '%s' "$before" | jq -c .)"
 }
 
+@test "install: settings with only our PermissionRequest entry count as installed; the backup is kept" {
+  printf '{"model":"opus"}\n' >"$SETTINGS"
+  cr_install
+  jq 'del(.hooks.PreToolUse)' "$SETTINGS" >"$SETTINGS.t" && mv "$SETTINGS.t" "$SETTINGS"
+  run "$CR" doctor
+  assert_output --partial 'has no rex-pair hook'
+  cr_install
+  assert_success
+  assert_equal "$(jq '.hooks.PreToolUse | length' "$SETTINGS")" 1
+  run cat "$SETTINGS.bak-rex-pair"
+  assert_output '{"model":"opus"}'
+}
+
 @test "install: upgrading a PreToolUse-only install adds approval and keeps the original backup" {
   printf '{"model":"opus"}\n' >"$SETTINGS"
   cr_install
@@ -203,10 +216,16 @@ approve_cmd() { jq -r '.hooks.PermissionRequest[] | select(.matcher == "ExitPlan
     run grep -F -- "$s" "$md"
     assert_success
   done
-  # The base rule comes first and is exactly the template's base section.
-  base="$(awk '/^## rex-pair greenlight$/ { exit } { print }' "$REPO_ROOT/share/rex-pair/claude-rule.md" | sed "s|@REX_PAIR@|'$REPO_ROOT/bin/rex-pair'|g")"
-  run grep -F -- "$(printf '%s\n' "$base" | sed -n 2p)" "$md"
+  run grep -F "A park while still in" "$md"
   assert_success
+  # The base rule, between the markers and above the greenlight heading, is exactly the
+  # template's base section.
+  inst="$(awk '$0 == "<!-- <<< rex-pair <<< -->" { p = 0 } p { print } $0 == "<!-- >>> rex-pair >>> -->" { p = 1 }' "$md" |
+    awk '/^## rex-pair greenlight$/ { exit } { print }')"
+  base="$(awk '/^## rex-pair greenlight$/ { exit } { print }' "$REPO_ROOT/share/rex-pair/claude-rule.md" |
+    sed "s|@REX_PAIR@|'$REPO_ROOT/bin/rex-pair'|g")"
+  assert [ -n "$base" ]
+  assert_equal "$inst" "$base"
 }
 
 # ---- open --greenlight -----------------------------------------------------------------------

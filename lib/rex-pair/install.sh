@@ -85,7 +85,14 @@ zshrc_without_legacy_fn() {
 }
 has_legacy_zsh_fn() { [ -f "$1" ] && ! cmp -s "$1" <(zshrc_without_legacy_fn "$1"); }
 
+# Any rex-pair entry, in either event: an earlier install, so its backup is kept.
 settings_has_hook() {
+  jq -e --arg name "$HOOK_NAME" \
+    '[(.hooks.PreToolUse[]?, .hooks.PermissionRequest[]?) | .hooks[]?.command // "" | select(contains($name))] | length > 0' "$1" >/dev/null 2>&1
+}
+
+# The gate itself (PreToolUse) is there.
+settings_has_gate_hook() {
   jq -e --arg name "$HOOK_NAME" \
     '[.hooks.PreToolUse[]?.hooks[]?.command // "" | select(contains($name))] | length > 0' "$1" >/dev/null 2>&1
 }

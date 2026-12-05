@@ -50,7 +50,8 @@ go back to the loop above and ask as usual.
    `hopper review-id ... K`, or the old ID plus `-2`) by sending
    `REX_PAIR_REVIEWER=<fallback> @REX_PAIR@ review --start --run NEWID -- '<plan path>'`, and
    log the switch in the PR. At most one switch per issue. Any other failure, or a second one:
-   retry the round once, then park (step 9). A HOLD never triggers a switch.
+   retry the round once, then park (step 9; still in plan mode, that ends the run). A HOLD
+   never triggers a switch.
 5. Implement right after SHIP, without pausing. Don't edit that plan while its implementation is
    in progress.
 6. Run the diff audits as above, up to 3. With findings still unresolved after the third, open
@@ -68,7 +69,9 @@ go back to the loop above and ask as usual.
    always-stop list: commit any uncommitted change on the issue's own branch as
    `WIP (parked): <reason>` (never stash, never push), then post the question with
    `hopper status REF needs-you --comment "..."` naming the branch. `git status --porcelain`
-   must then be empty; if it isn't, or the commit failed, stop the run.
+   must then be empty; if it isn't, or the commit failed, stop the run. A park while still in
+   plan mode (before ExitPlanMode) only posts the `needs-you` comment, then stops the run with a
+   summary: don't go on to step 10.
 10. Next issue: append the handled issue's ref to
    `"${TMPDIR:-/tmp}/rex-pair-greenlight-$REX_PAIR_SESSION"`. If that file has fewer lines than
    REX_PAIR_GREENLIGHT_MAX, take the first item of `hopper queue --json` whose `repo` is this
