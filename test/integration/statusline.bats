@@ -218,6 +218,42 @@ bats_require_minimum_version 1.5.0
   assert_equal "$after" "$before"
 }
 
+@test "statusline: a broken session match falls back to the repo's review" {
+  MOCK_VERDICT=SHIP cr_start rev-sl-0016 # my-plan.md, a valid repo review
+  mine="$PLANS/words-of-$SID.md"
+  printf '# Mine\n' >"$mine"
+  pd="$(plan_dir "$mine")"
+  mkdir -p "$pd/runs/bad-run-0001"
+  printf 'bad-run-0001\n' >"$pd/current"
+  printf '{not json' >"$pd/runs/bad-run-0001/run.json"
+  sl "$SID" "$TREPO"
+  assert_output 'rex-pair ✅ SHIP · round 1 · gate open · my-plan.md'
+  printf 'NOT A RUN ID\n' >"$pd/current"
+  sl "$SID" "$TREPO"
+  assert_output 'rex-pair ✅ SHIP · round 1 · gate open · my-plan.md'
+}
+
+@test "statusline: an expired review doesn't hide an older one that is still running" {
+  # The older review: marked running by a runner that is gone, idle for 60000 s.
+  PLAN="$PLANS/older.md"
+  printf '# Older\n' >"$PLAN"
+  MOCK_VERDICT=SHIP cr_start rev-sl-0017
+  sleep 0 &
+  gone=$!
+  wait "$gone"
+  s="$(run_dir rev-sl-0017)/round-1.status.json"
+  jq --arg id "$gone@x" '.outcome = "running" | .finished_at = null | .runner_id = $id' "$s" >"$s.new"
+  mv "$s.new" "$s"
+  ago 60000 "$(run_dir rev-sl-0017)"
+  # A newer review, finished and expired (50000 s).
+  PLAN="$PLANS/newer.md"
+  printf '# Newer\n' >"$PLAN"
+  MOCK_VERDICT=SHIP cr_start rev-sl-0018
+  ago 50000 "$(run_dir rev-sl-0018)"
+  sl "$SID" "$TREPO"
+  assert_output 'rex-pair ⚠ round 1 stalled · rex-pair stop · older.md'
+}
+
 @test "program status: working, then done or error, only when asked or in a Rex terminal" {
   ps1=$'\033]7501;:id=rex-pair:state=working\033\\'
   REX_PAIR_PROGRAM_STATUS=always MOCK_VERDICT=SHIP cr_start rev-sl-0015

@@ -4,7 +4,7 @@
 # stdin (session_id, workspace.current_dir, workspace.project_dir). Read-only, silent on
 # any problem, and its cost doesn't grow with the review history.
 
-SL_PD="" SL_MATCH=""
+SL_PD="" SL_MATCH="" SL_REC=""
 
 # The three input fields, one per line, with line breaks and NULs removed. Bad or missing
 # input gives empty fields. Stdin that is a terminal (run by hand) counts as no input.
@@ -18,7 +18,9 @@ statusline_input() {
     printf '\n\n\n'
 }
 
-# Find the review for this session: SL_PD (its plan folder) and SL_MATCH (session|repo).
+# Find the review for this session: SL_PD (its plan folder), SL_MATCH (session|repo) and
+# SL_REC (its status record). A candidate whose record can't be built is skipped, never
+# chosen, so one broken folder can't hide another.
 statusline_pick() { # SESSION-ID CURRENT-DIR PROJECT-DIR NOW
   local sid="$1" now="$4" p pd r1="" r2="" root rd run repo n=0 m
   # 1. The session's own plan: Claude Code names plan files <words>-of-<session_id>.md.
@@ -29,10 +31,10 @@ statusline_pick() { # SESSION-ID CURRENT-DIR PROJECT-DIR NOW
     for p in "$PLANS_ROOT"/*"$sid"*.md; do
       [ -f "$p" ] || continue
       pd="$(resolve_plan "$p" && printf '%s' "$PLANDIR")" || continue
-      if [ -f "$pd/current" ]; then
-        SL_PD="$pd" SL_MATCH=session
-        return 0
-      fi
+      [ -f "$pd/current" ] || continue
+      SL_REC="$(status_record "$pd" "$now")" || continue
+      SL_PD="$pd" SL_MATCH=session
+      return 0
     done
   fi
 
@@ -53,11 +55,13 @@ statusline_pick() { # SESSION-ID CURRENT-DIR PROJECT-DIR NOW
     repo="$(jq -r '.repo // "" | strings' "$rd/run.json" 2>/dev/null)" || continue
     [ -n "$repo" ] || continue
     [ "$repo" = "$r1" ] || [ "$repo" = "$r2" ] || continue
-    # Fresh: active in the last 12 hours, or still running.
+    SL_REC="$(status_record "$pd" "$now")" || continue
+    # Fresh: active in the last 12 hours, or still running. An expired one is passed over,
+    # so an older review that is still running can still be found.
     m="$(file_mtime "$rd")"
     if [ $((now - ${m:-0})) -gt 43200 ] &&
-      [ "$(status_record "$pd" "$now" | jq -r '.item.outcome // ""')" != running ]; then
-      return 1
+      [ "$(printf '%s' "$SL_REC" | jq -r '.item.outcome // ""')" != running ]; then
+      continue
     fi
     SL_PD="$pd" SL_MATCH=repo
     return 0
@@ -107,7 +111,7 @@ statusline_main() {
   } < <(statusline_input)
   now="$(date +%s)"
   statusline_pick "${sid:-}" "${cur:-}" "${proj:-}" "$now" || return 0
-  rec="$(status_record "$SL_PD" "$now")" || return 0
+  rec="$SL_REC"
   # The findings count of a HOLD, from that item's review file.
   rf="$(printf '%s' "$rec" | jq -r 'if .item.outcome == "ok" and .item.verdict == "HOLD"
     then "\(.item.kind | if . == "audit" then "diff" else "round" end)-\(.item.n).review.md" else "" end')"
