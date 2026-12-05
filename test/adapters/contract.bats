@@ -140,6 +140,18 @@ args_of_call() { # N -> the argv of mock call N, one per line
   done
 }
 
+# shellcheck disable=SC2016 # Markdown backticks
+@test "both rubrics ask for a headline line per finding, and earlier findings without a severity" {
+  for r in rubric-plan.md rubric-diff.md; do
+    run grep -F 'Start each finding with a line of its own:' "$REPO_ROOT/share/rex-pair/$r"
+    assert_success
+    run grep -F '`1. **High — a one-line headline**`' "$REPO_ROOT/share/rex-pair/$r"
+    assert_success
+    run grep -F '`- Earlier N:` (never with a severity)' "$REPO_ROOT/share/rex-pair/$r"
+    assert_success
+  done
+}
+
 @test "codex: refused when either exec or exec resume lacks --skip-git-repo-check" {
   MOCK_HELP_MISSING=--skip-git-repo-check cr_start rev-cx-oldcli
   assert_failure

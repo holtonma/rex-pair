@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `rex-pair summary [--run RUN] [--json] -- PLAN`: a review's history as Markdown, ready for a
+  PR description: the base commit, the reviewer and any switch, each round and audit with its
+  result and finding count, and each finding's headline (printed only as inline code, since
+  it is review text). Greenlight PRs use it for their review history. Both rubrics now ask
+  for a `1. **High — headline**` line per finding, and for earlier findings as
+  `- Earlier N:` lines. ([#12](https://github.com/holtonma/rex-pair/issues/12))
 - `rex-pair open` gives the review pane a chip in Rex named after its reviewer (Rex's program
   status `app=`), matching the ✳ claude chip Claude Code puts on its own pane. A greenlight
   fallback moves the chip to the new reviewer. `REX_PAIR_PROGRAM_STATUS=never` turns it off,
@@ -47,6 +53,10 @@ All notable changes to this project are documented here. The format follows
   ([#20](https://github.com/holtonma/rex-pair/issues/20))
 
 ### Changed
+- The finding count in the banner, the notification and the status line now also counts
+  findings written as `**1. Low: …`, `1. **Low, file:** …` and `**High (…) — …`, which
+  showed as 0 findings before. Lines that start with a severity and a number (`**Low 1:`)
+  are not counted, so a round's list of earlier findings isn't counted as new ones.
 - `rex-pair open` no longer labels Claude's pane `claude`: Claude Code's own chip names it,
   and the label only duplicated it. ([#14](https://github.com/holtonma/rex-pair/issues/14))
 - Nothing from a reviewer or a file reaches the terminal raw: the live view, the startup

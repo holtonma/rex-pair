@@ -218,6 +218,9 @@ approve_cmd() { jq -r '.hooks.PermissionRequest[] | select(.matcher == "ExitPlan
   done
   run grep -F "A park while still in" "$md"
   assert_success
+  # Step 8: the PR's review history comes from summary.
+  run grep -F "The PR has the review history (\`'$REPO_ROOT/bin/rex-pair' summary --run RUN -- '<plan path>'\` prints it)" "$md"
+  assert_success
   # The base rule, between the markers and above the greenlight heading, is exactly the
   # template's base section.
   inst="$(awk '$0 == "<!-- <<< rex-pair <<< -->" { p = 0 } p { print } $0 == "<!-- >>> rex-pair >>> -->" { p = 1 }' "$md" |

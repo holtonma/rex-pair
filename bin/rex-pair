@@ -49,6 +49,8 @@ unset _p _t
 . "$LIB_DIR/open.sh"
 # shellcheck source=../lib/rex-pair/status.sh
 . "$LIB_DIR/status.sh"
+# shellcheck source=../lib/rex-pair/summary.sh
+. "$LIB_DIR/summary.sh"
 # shellcheck source=../lib/rex-pair/statusline.sh
 . "$LIB_DIR/statusline.sh"
 # shellcheck source=../lib/rex-pair/doctor.sh
@@ -92,6 +94,8 @@ Usage:
   rex-pair doctor                             check the install; say how to fix problems
   rex-pair status [--json] [--limit N] [-- PLAN]
                                               what each review is doing, and the gate's decision
+  rex-pair summary [--run RUN] [--json] -- PLAN
+                                              a review's rounds and audits as Markdown, for a PR
   rex-pair statusline                         one line for Claude Code's status line (reads its JSON
                                               on stdin); prints nothing when there's no review
   rex-pair install [--dry-run] [--migrate-legacy-zsh] | uninstall
@@ -385,6 +389,7 @@ main() {
     wait) cmd_wait "$@" ;;
     next) cmd_next "$@" ;;
     status) cmd_status "$@" ;;
+    summary) cmd_summary "$@" ;;
     statusline) cmd_statusline ;;
     doctor) cmd_doctor ;;
     uninstall) do_uninstall ;;

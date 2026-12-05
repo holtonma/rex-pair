@@ -92,15 +92,27 @@ view_program() { # FILTER
   printf '%s' ' | tostring | gsub("[\u0000-\u0008\u000b-\u001f\u007f]"; "")'
 }
 
-# How many findings a review lists: top-level lines that start with a severity followed
-# by a separator. A best-effort hint for the banner; the review file is the record.
+# A finding's headline line: a top-level line that starts with a severity followed by a
+# separator, optionally after a heading mark, bold and a list marker. The dashes are
+# alternatives in a group, not in a bracket: under LC_ALL=C a bracket would match any one
+# of their bytes. "Low 1:" (a digit after the severity) is not matched on purpose: it looks
+# like a round-2 "earlier finding" line ("- **Medium 1 - resolved**").
+FINDING_RE='^(#+[[:space:]]+)?(\*\*)?(([0-9]+[.)]|[-*])[[:space:]]+)?(\*\*)?(high|medium|low)([[:space:]]*(:|/|\)|\]|\*|,|\(|—|–)|[[:space:]]+-[[:space:]])'
+
+# How many findings a review lists (see FINDING_RE). A best-effort hint for the banner; the
+# review file is the record.
 count_findings() { # REVIEW.md
   [ -f "$1" ] || {
     printf '0'
     return 0
   }
-  LC_ALL=C grep -Eic '^(#+[[:space:]]+)?(([0-9]+[.)]|[-*])[[:space:]]+)?(\*\*)?(high|medium|low)([[:space:]]*(:|/|\)|\]|\*|—|–)|[[:space:]]+-[[:space:]])' "$1" ||
-    true
+  LC_ALL=C grep -Eic "$FINDING_RE" "$1" || true
+}
+
+# The lines count_findings counts, as they are (untrusted text: the caller cleans them).
+finding_headlines() { # REVIEW.md
+  [ -f "$1" ] || return 0
+  LC_ALL=C grep -Ei "$FINDING_RE" "$1" || true
 }
 
 fmt_secs() { # SECONDS
