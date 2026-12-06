@@ -79,6 +79,18 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
   [ -n "${REX_PAIR_NOTIFY+set}" ] && paneenv=("REX_PAIR_NOTIFY=$REX_PAIR_NOTIFY")
   [ -n "${REX_PAIR_PROGRAM_STATUS+set}" ] &&
     paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_PROGRAM_STATUS=$REX_PAIR_PROGRAM_STATUS")
+  # Each reviewer's model and effort, checked here so a bad one stops open before rex.
+  local v
+  for v in REX_PAIR_AGY_MODEL REX_PAIR_CODEX_MODEL REX_PAIR_CLAUDE_MODEL; do
+    [ -n "${!v:-}" ] || continue
+    reviewer_opt_check "$v" "${!v}" model
+    paneenv=(${paneenv[@]+"${paneenv[@]}"} "$v=${!v}")
+  done
+  for v in REX_PAIR_AGY_EFFORT REX_PAIR_CODEX_EFFORT REX_PAIR_CLAUDE_EFFORT; do
+    [ -n "${!v:-}" ] || continue
+    reviewer_opt_check "$v" "${!v}" effort low medium high xhigh max
+    paneenv=(${paneenv[@]+"${paneenv[@]}"} "$v=${!v}")
+  done
   # The review pane's chip in Rex: its shell starts after one program status report (OSC 7501)
   # naming the reviewer. Claude's pane needs none; Claude Code reports its own. The script is a
   # fixed literal; the app ID comes in as $1 (\134 is the backslash that ends the sequence).

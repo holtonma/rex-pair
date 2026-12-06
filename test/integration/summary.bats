@@ -188,3 +188,18 @@ sjson() { "$CR" summary --json -- "$PLAN"; }
   assert_output --partial 'Review `rev-sum-0012` of `evil[2Jx-plan.md`'
   assert_equal "$(sjson | jq -r .plan)" 'evil[2Jx-plan.md'
 }
+
+@test "summary: each step's model and effort, checked, next to the reviewer" {
+  REX_PAIR_CODEX_MODEL=gpt-x.1 REX_PAIR_CODEX_EFFORT=high MOCK_VERDICT=HOLD cr_start rev-sum-0013
+  MOCK_VERDICT=SHIP cr_round rev-sum-0013
+  cr_summary
+  assert_success
+  assert_line '| Round 1 | codex (`gpt-x.1`, high) | HOLD | 1 |'
+  assert_line '| Round 2 | codex | SHIP | 1 |'
+  assert_equal "$(sjson | jq -c '[.items[] | [.model, .effort]]')" '[["gpt-x.1","high"],[null,null]]'
+  # Hand-edited values that fail the checks are left out.
+  s="$(run_dir rev-sum-0013)/round-1.status.json"
+  jq '.model = "`x` @y" | .effort = "<b>"' "$s" >"$s.new" && mv "$s.new" "$s"
+  cr_summary
+  assert_line '| Round 1 | codex | HOLD | 1 |'
+}

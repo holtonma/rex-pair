@@ -24,6 +24,9 @@
 # Adapter contract (every reviewer file defines these; bash 3.2, so results go in
 # globals rather than namerefs):
 #   REVIEWER_NAME, REVIEWER_READONLY (sandbox | policy)
+#   REVIEWER_MODEL, REVIEWER_EFFORT         set from the adapter's own variables when the
+#                                           file is sourced (empty: the CLI's default), checked
+#                                           by reviewer_check, used by reviewer_argv_*
 #   REVIEWER_SCRATCH=yes                    optional: give the reviewer a scratch folder;
 #                                           round.sh then sets SCRATCH (its real path)
 #                                           before calling reviewer_argv_* and
@@ -49,10 +52,22 @@ REVIEWER_READONLY=sandbox
 # shellcheck disable=SC2034
 REVIEWER_SCRATCH=yes
 
+# shellcheck disable=SC2034
+REVIEWER_MODEL="${REX_PAIR_CODEX_MODEL:-}"
+# shellcheck disable=SC2034
+REVIEWER_EFFORT="${REX_PAIR_CODEX_EFFORT:-}"
+# Codex 0.172 documents low, medium, high, xhigh and max for model_reasoning_effort, and
+# says none and minimal aren't supported (checked in the 0.172.0 binary, 2026-12).
+REVIEWER_EFFORTS="low medium high xhigh max"
+
 reviewer_bin() { printf '%s' "${REX_PAIR_CODEX_BIN:-codex}"; }
 
 reviewer_check() {
   local bin h r
+  # shellcheck disable=SC2086 # the list is a fixed literal
+  reviewer_opt_check REX_PAIR_CODEX_MODEL "$REVIEWER_MODEL" model
+  # shellcheck disable=SC2086
+  reviewer_opt_check REX_PAIR_CODEX_EFFORT "$REVIEWER_EFFORT" effort $REVIEWER_EFFORTS
   bin="$(reviewer_bin)"
   command -v "$bin" >/dev/null 2>&1 || die "codex is not on PATH (or set REX_PAIR_CODEX_BIN)."
   h="$("$bin" exec --help 2>&1)"
@@ -61,6 +76,10 @@ reviewer_check() {
   case "$h" in *--output-last-message*) ;; *) die "this codex has no 'exec -o'; update Codex." ;; esac
   case "$r" in *--output-last-message*) ;; *) die "this codex has no 'exec resume -o'; update Codex." ;; esac
   case "$h" in *--skip-git-repo-check*) ;; *) die "this codex has no 'exec --skip-git-repo-check'; update Codex." ;; esac
+  if [ -n "$REVIEWER_MODEL" ]; then
+    case "$h" in *--model*) ;; *) die "this codex has no 'exec --model'; update Codex." ;; esac
+    case "$r" in *--model*) ;; *) die "this codex has no 'exec resume --model'; update Codex." ;; esac
+  fi
   case "$r" in *--skip-git-repo-check*) ;; *) die "this codex has no 'exec resume --skip-git-repo-check'; update Codex." ;; esac
 }
 
@@ -73,6 +92,10 @@ codex_sandbox_config() {
     -c sandbox_workspace_write.network_access=false
     -c "sandbox_workspace_write.writable_roots=$(jq -cn --arg s "$SCRATCH" '[$s]')"
   )
+  # The model and effort, the same for new and resumed sessions. Effort is a TOML string.
+  [ -n "$REVIEWER_MODEL" ] && CODEX_CONFIG+=(-m "$REVIEWER_MODEL")
+  [ -n "$REVIEWER_EFFORT" ] && CODEX_CONFIG+=(-c "model_reasoning_effort=\"$REVIEWER_EFFORT\"")
+  return 0
 }
 
 reviewer_argv_new() { # OUT REPO REVIEW_DIR

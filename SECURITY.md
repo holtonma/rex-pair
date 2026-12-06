@@ -14,7 +14,7 @@ Fixes go into the latest 0.1.x release.
 
 - **The reviewer is untrusted and must be read-only.** Each reviewer adapter passes its CLI's
   read-only mode. How strong that is depends on the CLI (an OS sandbox for Codex, a tool
-  permission policy for Claude and Gemini). `rex-pair doctor` and the README say which.
+  permission policy for Claude and agy). `rex-pair doctor` and the README say which.
 - **Plan and review text are data.** They are never evaluated or pasted into a command line.
 - **The reviewer doesn't inherit Rex's variables** (`REX_SERVER`, `REX_BLOCK`, `REX_SESSION`,
   `REX_PAIR_SESSION`, `REX_PAIR_PANE`), which say where Claude's pane is. Defense in depth:
@@ -49,29 +49,39 @@ Fixes go into the latest 0.1.x release.
     `--strict-mcp-config` (no MCP servers). `--add-dir` grants read access to the review
     folder only. Checked live on Claude Code 2.1.335: told to create and edit files, the
     reviewer had no tool to do it and the repo was unchanged. It can't run tests.
-  - *gemini* (experimental): enforced by Gemini CLI, not the OS. Refused unless
-    `REX_PAIR_ALLOW_UNSANDBOXED=1`, because it was checked against the Gemini CLI 0.72
-    source, not yet in a live run. Four layers:
-    - `--admin-policy share/rex-pair/gemini-policy.toml`: Admin-tier rules that deny every
-      tool except `read_file`, `read_many_files`, `list_directory`, `glob` and `grep_search`.
-      They beat user policies, `--allowed-tools` and YOLO, and denied tools are hidden from
-      the model.
-    - `GEMINI_CLI_HOME` set to a clean home inside the review folder, so your Gemini hooks,
-      extensions, policies, MCP servers and login don't load. Auth comes from
-      `GEMINI_API_KEY` or Vertex env vars.
-    - `GEMINI_RESTRICTED_MODE=true` (never `--skip-trust`), so the repo is untrusted and its
-      `.gemini/settings.json`, hooks, MCP servers and `.env` don't load.
-    - `--approval-mode default`, `-e none`, and an MCP allowlist that matches nothing.
+  - *agy* (Google's Antigravity CLI): enforced by agy's permission engine, not the OS.
+    The prompt goes in as one stream-json message on stdin. `--settings`, for that run
+    only and never saved, denies every action but reading: `write_file`, `command`, `mcp`,
+    `read_url`, `execute_url`, `download_url` and `unsandboxed`, with `toolPermission: request-review`, so a
+    tool that would need approval is refused in a headless run. `--sandbox` adds terminal
+    restrictions, and `--add-dir` grants read access to the review folder. Never `--mode`,
+    `--dangerously-skip-permissions` or a remote agent.
 
-    `doctor` and `review` refuse it if a system admin policy dir
-    (`/Library/Application Support/GeminiCli/policies`, `/etc/gemini-cli/policies`) holds
-    any `.toml`, because Gemini then ignores `--admin-policy`.
+    Checked live on agy 1.5.25, signed in with a Google account:
+    - Told to create files, edit files and run commands, inside and outside the repo, it
+      was refused each time and the repo stayed unchanged.
+    - The deny rules still won when your own `settings.json` had `toolPermission:
+      always-proceed` and allowed writes and commands.
+    - A subagent it defines inherits the deny rules. `run_workflow` is caught by
+      `unsandboxed`. The browser, notebook and file-edit tools aren't offered headless.
+
+    agy has to use your own `~/.gemini` folder, because your login lives there; with an
+    empty home it asks for a new sign-in. That folder and the repo's own agy config load in
+    every run, and an MCP server listed there is *started* (its command runs) even with
+    `mcp(*)` denied. So rex-pair refuses to run agy:
+    - on a repo, or a review folder, that has an agy config folder (`.agents/`, `.agent/`,
+      `_agents/`, `_agent/`) or a `.gemini/config.json`, at its root or in a parent up to
+      the git root. agy reads these even from a folder added with `--add-dir`, so moving
+      its working folder doesn't help. Review such a repo with codex or claude.
+    - while your own agy config (`~/.gemini/config`) has MCP servers, hooks or plugins.
 
     Residual risks:
-    - A root-owned system `settings.json` (an administrator's) still applies.
-    - Gemini expands `@path` tokens in the prompt itself (read-only).
-    - Gemini writes its own chat logs to the review folder's `gemini-home`.
-    - The project's `.gemini/agents` still load, but invoking them is a denied tool call.
+    - `search_web` still works: a search is a read, but its query goes to Google, and no
+      permission rule covers it.
+    - A `schedule` call waits until the round's timeout (it saves nothing).
+    - agy updates itself in the background, so its behavior can change between rounds;
+      `reviewer_check` checks the flags rex-pair needs before every round.
+    - agy keeps its own conversation logs under `~/.gemini/antigravity-cli`.
 
     It can't run tests.
 - **Pids are not trusted alone.** Locks and status files record `PID@START`. A process

@@ -1,7 +1,7 @@
 # rex-pair: guidelines for working in this repo
 
 rex-pair runs Claude Code in one Rex pane and a read-only reviewer agent (Codex, Claude or
-Gemini) in another. A fail-closed ExitPlanMode hook only lets a plan through once the reviewer
+agy, Google's Antigravity CLI) in another. A fail-closed ExitPlanMode hook only lets a plan through once the reviewer
 says `VERDICT: SHIP` for that plan's exact SHA-256. This repo is **public**: every pushed commit
 is published.
 
@@ -11,7 +11,7 @@ is published.
 - `make hooks`: turn on the pre-commit hook (lint + unit tests), once per clone.
 - `make check`: lint plus all tests. It must pass before every commit and PR.
 - `make test-unit` / `make test-integration` / `make lint`.
-- `make smoke REVIEWER=codex|claude|gemini`: a live round against a real CLI. Not in CI, so run
+- `make smoke REVIEWER=codex|claude|agy`: a live round against a real CLI. Not in CI, so run
   it after touching an adapter.
 - In a sandbox that can write only to `$TMPDIR` (the Codex reviewer's scratch folder), run the
   suite from there, not with `make -C`: `cd "$TMPDIR" && <repo>/scripts/lint &&

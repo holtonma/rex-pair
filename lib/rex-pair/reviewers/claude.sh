@@ -21,14 +21,25 @@ REVIEWER_NAME=claude
 # shellcheck disable=SC2034
 REVIEWER_READONLY=policy
 
+# shellcheck disable=SC2034
+REVIEWER_MODEL="${REX_PAIR_CLAUDE_MODEL:-}"
+# shellcheck disable=SC2034
+REVIEWER_EFFORT="${REX_PAIR_CLAUDE_EFFORT:-}"
+REVIEWER_EFFORTS="low medium high xhigh max"
+
 reviewer_bin() { printf '%s' "${REX_PAIR_CLAUDE_BIN:-claude}"; }
 
 reviewer_check() {
-  local bin h flag
+  local bin h flag flags="--print --restricted --tools --permission-mode --add-dir --output-format --resume --strict-mcp-config"
+  reviewer_opt_check REX_PAIR_CLAUDE_MODEL "$REVIEWER_MODEL" model
+  # shellcheck disable=SC2086 # the list is a fixed literal
+  reviewer_opt_check REX_PAIR_CLAUDE_EFFORT "$REVIEWER_EFFORT" effort $REVIEWER_EFFORTS
+  [ -n "$REVIEWER_MODEL" ] && flags="$flags --model"
+  [ -n "$REVIEWER_EFFORT" ] && flags="$flags --effort"
   bin="$(reviewer_bin)"
   command -v "$bin" >/dev/null 2>&1 || die "claude is not on PATH (or set REX_PAIR_CLAUDE_BIN)."
   h="$("$bin" --help 2>&1)"
-  for flag in --print --restricted --tools --permission-mode --add-dir --output-format --resume --strict-mcp-config; do
+  for flag in $flags; do
     case "$h" in *"$flag"*) ;; *) die "this claude has no '$flag'; update Claude Code." ;; esac
   done
 }
@@ -39,7 +50,8 @@ claude_argv() { # REVIEW_DIR [extra...]
   REVIEWER_ARGV=("$(reviewer_bin)" -p --restricted --strict-mcp-config
     --permission-mode dontAsk --tools "Read,Grep,Glob" --add-dir "$dir"
     --output-format stream-json --verbose)
-  [ -n "${REX_PAIR_CLAUDE_MODEL:-}" ] && REVIEWER_ARGV+=(--model "$REX_PAIR_CLAUDE_MODEL")
+  [ -n "$REVIEWER_MODEL" ] && REVIEWER_ARGV+=(--model "$REVIEWER_MODEL")
+  [ -n "$REVIEWER_EFFORT" ] && REVIEWER_ARGV+=(--effort "$REVIEWER_EFFORT")
   [ $# -gt 0 ] && REVIEWER_ARGV+=("$@")
   return 0
 }

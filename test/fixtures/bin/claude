@@ -9,7 +9,7 @@
 set -u
 
 if [ "${1:-}" = --help ]; then
-  flags="--print -p --restricted --tools --permission-mode --add-dir --output-format --resume --strict-mcp-config --verbose --model"
+  flags="--print -p --restricted --tools --permission-mode --add-dir --output-format --resume --strict-mcp-config --verbose --model --effort"
   [ -n "${MOCK_HELP_MISSING:-}" ] && flags="$(printf '%s' "$flags" | sed "s/${MOCK_HELP_MISSING}//g")"
   printf 'Usage: claude [options]\n%s\n' "$flags"
   exit 0

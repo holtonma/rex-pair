@@ -55,11 +55,11 @@ MD
 
 @test "view_program: every adapter's live view drops ESC and CR, and keeps line breaks" {
   msg="BEFORE"$'\033'"[2J"$'\033'"[31m"$'\r'"MID"$'\n'"AFTER"
-  for name in codex claude gemini; do
+  for name in codex claude agy; do
     case "$name" in
       codex) ev="$(jq -cn --arg t "$msg" '{type: "item.completed", item: {type: "agent_message", text: $t}}')" ;;
       claude) ev="$(jq -cn --arg t "$msg" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}')" ;;
-      gemini) ev="$(jq -cn --arg t "$msg" '{type: "message", role: "assistant", content: $t}')" ;;
+      agy) ev="$(jq -cn --arg t "$msg" '{event: "result", result: {status: "SUCCESS", response: $t}}')" ;;
     esac
     # shellcheck disable=SC2016 # expanded by the inner bash, from its arguments
     prog="$(bash -c 'die() { exit 2; }; . "$1"; reviewer_view_filter' _ "$REPO_ROOT/lib/rex-pair/reviewers/$name.sh")"
@@ -132,7 +132,7 @@ MD
 
 @test "reviewer_app: the reviewer's program ID for Rex's chip, or nothing" {
   [ "$(reviewer_app codex)" = codex ]
-  [ "$(reviewer_app gemini)" = gemini ]
+  [ "$(reviewer_app agy)" = agy ]
   [ "$(reviewer_app claude)" = claude-code ]
   [ "$(reviewer_app a-b.c_d+e)" = a-b.c_d+e ]
   [ "$(reviewer_app "$(printf '%032d' 0)")" = "$(printf '%032d' 0)" ]
