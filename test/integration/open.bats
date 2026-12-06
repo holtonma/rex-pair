@@ -324,9 +324,6 @@ pane_cmd() {
   REX_PAIR_FALLBACK=nosuch run "$CR" open "$TREPO"
   assert_failure
   assert_output --partial 'REX_PAIR_FALLBACK names an unknown reviewer: nosuch'
-  REX_PAIR_FALLBACK=claude,codex run "$CR" open "$TREPO"
-  assert_failure
-  assert_output --partial 'REX_PAIR_FALLBACK must not name the reviewer itself (codex)'
   REX_PAIR_FALLBACK=claude,agy,claude run "$CR" open "$TREPO"
   assert_failure
   assert_output --partial 'REX_PAIR_FALLBACK names claude twice'
@@ -338,6 +335,18 @@ pane_cmd() {
     assert_failure
     assert_output --partial 'REX_PAIR_FALLBACK must be a reviewer, or up to 8'
   done
+  # The profile's list, with this session's reviewer in it: left out, not refused.
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=codex,claude run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=claude
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=none
+  : >"$MOCK_LOG"
   REX_PAIR_AGY_BIN=/nonexistent/agy REX_PAIR_FALLBACK=claude,agy run "$CR" open "$TREPO"
   assert_failure
   assert_output --partial "the fallback reviewer agy can't run here"

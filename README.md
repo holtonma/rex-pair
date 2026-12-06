@@ -244,7 +244,9 @@ export REX_PAIR_FALLBACK="${REX_PAIR_FALLBACK:-codex,claude}"
 ```
 
 Use the `${VAR:-default}` form: the review pane starts your shell after `rex-pair open` has
-set these, so a plain `export` would replace what `open` (or your command line) chose.
+set these, so a plain `export` would replace what `open` (or your command line) chose. A
+session started with another reviewer (`rex-pair open --reviewer codex`) leaves that one out
+of the list: here, its fallback is just `claude`.
 
 **Model and effort.** Each reviewer uses its CLI's default model unless you set
 `REX_PAIR_AGY_MODEL`, `REX_PAIR_CODEX_MODEL` or `REX_PAIR_CLAUDE_MODEL` (for example

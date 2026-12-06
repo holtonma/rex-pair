@@ -349,10 +349,29 @@ claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude"
   assert_output --partial 'greenlight on (fallback agy, then claude,'
   run rex_call new
   assert_line REX_PAIR_FALLBACK=agy,claude
+  # The reviewer itself, in the environment's list, is left out; an explicit --fallback
+  # naming it is refused.
   : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO" --greenlight
+  REX_PAIR_FALLBACK=codex,claude run "$CR" open "$TREPO" --greenlight
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=claude
+  : >"$MOCK_LOG"
+  run "$CR" open "$TREPO" --greenlight --fallback claude,codex
   assert_failure
-  assert_output --partial 'REX_PAIR_FALLBACK must not name the reviewer itself (codex)'
+  assert_output --partial '--fallback must not name the reviewer itself (codex)'
+  # The other bad lists, through --fallback too; rex never runs.
+  run "$CR" open "$TREPO" --greenlight --fallback claude,claude
+  assert_failure
+  assert_output --partial '--fallback names claude twice'
+  run "$CR" open "$TREPO" --greenlight --fallback claude,none
+  assert_failure
+  assert_output --partial "--fallback can't mix none with reviewers"
+  for bad in 'claude,,agy' 'a,b,c,d,e,f,g,h,i' 'nosuch'; do
+    run "$CR" open "$TREPO" --greenlight --fallback "$bad"
+    assert_failure
+    assert_output --regexp '--fallback (must be a reviewer, or up to 8|names an unknown reviewer: nosuch)'
+  done
   run rex_call new
   assert_output ''
   run "$CR" open "$TREPO" --greenlight

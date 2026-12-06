@@ -106,8 +106,10 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
   if [ "$green" = 1 ]; then
     paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$GL_FALLBACK")
   elif [ -n "${REX_PAIR_FALLBACK:-}" ]; then
-    [ "$REX_PAIR_FALLBACK" = none ] || fallback_check "$reviewer" "$REX_PAIR_FALLBACK" REX_PAIR_FALLBACK
-    paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$REX_PAIR_FALLBACK")
+    local fbl
+    fbl="$(fallback_without "$reviewer" "$REX_PAIR_FALLBACK")"
+    [ "$fbl" = none ] || fallback_check "$reviewer" "$fbl" REX_PAIR_FALLBACK
+    paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$fbl")
   fi
   out="$(rex new "$name" -c "$repo" --window review --interactive --json -- \
     env "${LEGACY_ENV_UNSET[@]}" -u REX_PAIR \
@@ -147,13 +149,27 @@ greenlight_setup() { # REVIEWER FALLBACK MAX
   local src=--fallback
   GL_FALLBACK="$2"
   if [ -z "$GL_FALLBACK" ] && [ -n "${REX_PAIR_FALLBACK:-}" ]; then
-    GL_FALLBACK="$REX_PAIR_FALLBACK" src=REX_PAIR_FALLBACK
+    GL_FALLBACK="$(fallback_without "$1" "$REX_PAIR_FALLBACK")" src=REX_PAIR_FALLBACK
   fi
   if [ -z "$GL_FALLBACK" ]; then
     if [ "$1" = claude ]; then GL_FALLBACK=codex; else GL_FALLBACK=claude; fi
   fi
   [ "$GL_FALLBACK" = none ] && return 0
   fallback_check "$1" "$GL_FALLBACK" "$src"
+}
+
+# REX_PAIR_FALLBACK usually comes from the shell profile, set once for every session, so
+# the reviewer picked for this one is left out of it (an explicit --fallback that names
+# it is still refused). A list left empty is none; anything that isn't a list is kept as
+# it is, for fallback_check to refuse.
+fallback_without() { # REVIEWER LIST
+  fallback_list_ok "$2" || {
+    printf '%s' "$2"
+    return 0
+  }
+  local out
+  out="$(printf '%s' "$2" | tr ',' '\n' | grep -Fxv -- "$1" | paste -sd, -)"
+  printf '%s' "${out:-none}"
 }
 
 # "codex, then claude" for a fallback list.
