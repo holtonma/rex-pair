@@ -53,9 +53,14 @@ agy_user_check() {
   fi
   [ ! -s "$c/hooks.json" ] ||
     die "agy would run the hooks in $c/hooks.json during reviews. Remove them or use another reviewer."
-  f="$(find "$c/plugins" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)"
-  [ -z "$f" ] ||
-    die "agy would load your plugins ($c/plugins) during reviews, and they can run code. Uninstall them (agy plugin uninstall) or use another reviewer."
+  # -H follows plugins itself if it is a symlink, as agy does. Anything there, or a plugins
+  # entry that can't be listed (a file, a dangling link, no permission), refuses.
+  if [ -e "$c/plugins" ] || [ -L "$c/plugins" ]; then
+    f="$(find -H "$c/plugins" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)" && [ -d "$c/plugins" ] ||
+      f="$c/plugins"
+    [ -z "$f" ] ||
+      die "agy would load your plugins ($c/plugins) during reviews, and they can run code. Uninstall them (agy plugin uninstall) or use another reviewer."
+  fi
   return 0
 }
 

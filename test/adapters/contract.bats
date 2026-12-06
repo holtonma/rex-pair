@@ -371,6 +371,33 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   assert_output --partial 'plugins'
 }
 
+@test "agy: plugins behind a symlinked plugins folder, or a plugins entry it can't list, refuse" {
+  agy_env
+  c="$HOME/.gemini/config"
+  real="$BATS_TEST_TMPDIR/real-plugins"
+  mkdir -p "$c" "$real"
+  ln -s "$real" "$c/plugins"
+  cr_start rev-ag-plug01 # an empty linked folder: fine
+  assert_success
+  mkdir "$real/p1"
+  other="$PLANS/other.md"
+  cp "$PLAN" "$other"
+  cr_start rev-ag-plug02 "$other"
+  assert_failure
+  assert_output --partial 'plugins'
+  # A dangling link, or a file where the folder should be: refused (fail closed).
+  mv "$c/plugins" "$BATS_TEST_TMPDIR/old-link"
+  ln -s "$BATS_TEST_TMPDIR/nowhere" "$c/plugins"
+  cr_start rev-ag-plug03 "$other"
+  assert_failure
+  assert_output --partial 'plugins'
+  mv "$c/plugins" "$BATS_TEST_TMPDIR/old-link2"
+  printf 'x' >"$c/plugins"
+  cr_start rev-ag-plug04 "$other"
+  assert_failure
+  assert_output --partial 'plugins'
+}
+
 @test "agy: an agy without a flag it needs is refused with 'update agy'" {
   agy_env
   MOCK_HELP_MISSING=--settings cr_start rev-ag-oldcli
