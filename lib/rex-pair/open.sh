@@ -150,6 +150,8 @@ greenlight_setup() { # REVIEWER FALLBACK MAX
   GL_FALLBACK="$2"
   if [ -z "$GL_FALLBACK" ] && [ -n "${REX_PAIR_FALLBACK:-}" ]; then
     GL_FALLBACK="$(fallback_without "$1" "$REX_PAIR_FALLBACK")" src=REX_PAIR_FALLBACK
+    # A list that named only this reviewer leaves nothing: greenlight's default applies.
+    [ "$GL_FALLBACK" = none ] && [ "$REX_PAIR_FALLBACK" != none ] && GL_FALLBACK=""
   fi
   if [ -z "$GL_FALLBACK" ]; then
     if [ "$1" = claude ]; then GL_FALLBACK=codex; else GL_FALLBACK=claude; fi
@@ -163,6 +165,10 @@ greenlight_setup() { # REVIEWER FALLBACK MAX
 # it is still refused). A list left empty is none; anything that isn't a list is kept as
 # it is, for fallback_check to refuse.
 fallback_without() { # REVIEWER LIST
+  case ",$2," in *,none,*) [ "$2" = none ] || {
+    printf '%s' "$2" # none mixed in: kept for fallback_check to refuse
+    return 0
+  } ;; esac
   fallback_list_ok "$2" || {
     printf '%s' "$2"
     return 0

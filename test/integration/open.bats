@@ -327,9 +327,11 @@ pane_cmd() {
   REX_PAIR_FALLBACK=claude,agy,claude run "$CR" open "$TREPO"
   assert_failure
   assert_output --partial 'REX_PAIR_FALLBACK names claude twice'
-  REX_PAIR_FALLBACK=claude,none run "$CR" open "$TREPO"
-  assert_failure
-  assert_output --partial "can't mix none with reviewers"
+  for mixed in claude,none codex,none none,codex; do
+    REX_PAIR_FALLBACK="$mixed" run "$CR" open "$TREPO"
+    assert_failure
+    assert_output --partial "can't mix none with reviewers"
+  done
   for bad in 'claude,,agy' ',claude' 'claude,' 'a,b,c,d,e,f,g,h,i' 'Claude' 'claude agy'; do
     REX_PAIR_FALLBACK="$bad" run "$CR" open "$TREPO"
     assert_failure

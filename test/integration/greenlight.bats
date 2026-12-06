@@ -356,6 +356,17 @@ claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude"
   assert_success
   run rex_call new
   assert_line REX_PAIR_FALLBACK=claude
+  # A list naming only this reviewer leaves greenlight's default; a literal none stays none.
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO" --greenlight
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=claude
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=none run "$CR" open "$TREPO" --greenlight
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=none
   : >"$MOCK_LOG"
   run "$CR" open "$TREPO" --greenlight --fallback claude,codex
   assert_failure
