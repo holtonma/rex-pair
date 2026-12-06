@@ -313,14 +313,45 @@ pane_cmd() {
   REX_PAIR_FALLBACK='' run "$CR" open "$TREPO"
   run rex_call new
   refute_line --partial REX_PAIR_FALLBACK
-  # Refused, with no rex call: unknown, or the reviewer itself.
+  # A list, in order.
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=agy,claude run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=agy,claude
+  # Refused, with no rex call: each refusal names the bad entry.
   : >"$MOCK_LOG"
   REX_PAIR_FALLBACK=nosuch run "$CR" open "$TREPO"
   assert_failure
-  assert_output --partial 'the fallback reviewer nosuch'
-  REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO"
+  assert_output --partial 'REX_PAIR_FALLBACK names an unknown reviewer: nosuch'
+  REX_PAIR_FALLBACK=claude,agy,claude run "$CR" open "$TREPO"
   assert_failure
-  assert_output --partial 'REX_PAIR_FALLBACK must differ from the reviewer (codex)'
+  assert_output --partial 'REX_PAIR_FALLBACK names claude twice'
+  for mixed in claude,none codex,none none,codex; do
+    REX_PAIR_FALLBACK="$mixed" run "$CR" open "$TREPO"
+    assert_failure
+    assert_output --partial "can't mix none with reviewers"
+  done
+  for bad in 'claude,,agy' ',claude' 'claude,' 'a,b,c,d,e,f,g,h,i' 'Claude' 'claude agy'; do
+    REX_PAIR_FALLBACK="$bad" run "$CR" open "$TREPO"
+    assert_failure
+    assert_output --partial 'REX_PAIR_FALLBACK must be a reviewer, or up to 8'
+  done
+  # The profile's list, with this session's reviewer in it: left out, not refused.
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=codex,claude run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=claude
+  : >"$MOCK_LOG"
+  REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_FALLBACK=none
+  : >"$MOCK_LOG"
+  REX_PAIR_AGY_BIN=/nonexistent/agy REX_PAIR_FALLBACK=claude,agy run "$CR" open "$TREPO"
+  assert_failure
+  assert_output --partial "the fallback reviewer agy can't run here"
   run cat "$MOCK_LOG"
   refute_output --partial -- '--- rex'
 }

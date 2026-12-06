@@ -94,7 +94,7 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
   valid_run "$run"
   resolve_plan "${1:-}"
 
-  local rd="$PLANDIR/runs/$run" pre s outcome err t=0 seen_failure="" since fb="" fb_t=0 fb_n
+  local rd="$PLANDIR/runs/$run" pre s outcome err t=0 seen_failure="" since fb="" fb_t=0 fb_n hops=0
   local fb_limit="${REX_PAIR_TEST_FALLBACK_WAIT:-60}"
   case "$fb_limit" in '' | *[!0-9]*) fb_limit=60 ;; esac
   pre="$rd/$kind-$n"
@@ -135,9 +135,11 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
       seen_failure=""
       outcome="$(jq -r '.outcome // empty' "$s" 2>/dev/null)"
       if [ -n "$outcome" ] && [ "$outcome" != running ]; then
-        # A usage limit, rerun on the fallback reviewer in the same review: wait for that.
+        # A usage limit, rerun on the next fallback reviewer in the same review: wait for
+        # that, hop after hop (8 at most, the longest list REX_PAIR_FALLBACK allows).
         fb_n="$(jq -r '.fallback.next // empty' "$s" 2>/dev/null)"
-        if [ -z "$fb" ] && [ "$fb_n" = "$((n + 1))" ]; then
+        if [ "$hops" -lt 8 ] && [ "$fb_n" = "$((n + 1))" ]; then
+          hops=$((hops + 1)) fb_t=0
           fb="$(jq -r '.fallback.reviewer // empty' "$s" 2>/dev/null)"
           printf 'fallback: %s %s failed on %s (usage limit); %s %s runs on %s\n' \
             "$(kind_word "$kind")" "$n" "$(clean_text "$(jq -r '.reviewer // "?"' "$s")")" \
@@ -174,9 +176,16 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
 
 # Print how a finished round ended; exit 0 only for a completed round with a verdict.
 wait_report() { # PRE
-  local s="$1.status.json" outcome verdict
+  local s="$1.status.json" outcome verdict gone
   outcome="$(jq -r '.outcome' "$s")"
   verdict="$(jq -r '.verdict // empty' "$s")"
+  # The fallback list ran out: every entry was used by this review or can't run. Only
+  # checked names and the two known reasons are printed.
+  gone="$(jq -r '(.fallback_exhausted // empty) | if type == "array" then
+      [.[] | select((.reviewer | type) == "string" and (.reviewer | test("^[a-z0-9-]{1,32}$"))
+                    and (.why == "used" or .why == "unavailable"))
+           | "\(.reviewer): \(.why)"] | join(", ") else empty end' "$s" 2>/dev/null)"
+  [ -n "$gone" ] && printf 'fallback: none left (%s)\n' "$gone"
   printf 'outcome: %s\n' "$outcome"
   printf 'verdict: %s\n' "${verdict:-none}"
   printf 'reviewer: %s\n' "$(clean_text "$(jq -r '.reviewer // "unknown"' "$s")")"

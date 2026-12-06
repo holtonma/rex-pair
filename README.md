@@ -145,9 +145,10 @@ What changes, only in that session:
   escape is off, since nobody is there to approve.
 - A `PermissionRequest` hook approves EnterPlanMode, and ExitPlanMode only on SHIP for the
   plan's exact text, never on a skip. Claude runs in `--permission-mode auto`.
-- If the reviewer hits a usage limit, the review pane reruns that round on the fallback
-  reviewer, in the same review (`--fallback NAME`, default `claude`, or `codex` when the
-  reviewer is `claude`; `none` turns it off). A HOLD never switches reviewers.
+- If the reviewer hits a usage limit, the review pane reruns that round on the next fallback
+  reviewer, in the same review (`--fallback LIST`, like `codex,claude`; without it,
+  `REX_PAIR_FALLBACK`, then `claude`, or `codex` when the reviewer is `claude`; `none` turns
+  it off). A HOLD never switches reviewers.
 - After SHIP it implements at once, runs the diff audits, pushes a branch and opens a PR
   with "Your verification steps". Then it takes the next queued `Todo` issue of this repo,
   up to `--max N` issues (default 3).
@@ -226,11 +227,26 @@ is pointed at the earlier reviews. Each round's status (and `rex-pair wait`, `re
 and the banner) names the reviewer that ran it. The gate counts SHIP from any reviewer for
 the plan's exact text.
 
-**Automatic fallback.** Set `REX_PAIR_FALLBACK=claude` (for example
-`REX_PAIR_FALLBACK=claude rex-pair open`, which checks it and passes it on to the review pane).
-A round or audit that fails on a usage limit is then rerun once, as the next round, on that
-reviewer. The banner says so, and `rex-pair wait` follows the rerun. A second limit, on the
-fallback, ends there.
+**Automatic fallback.** Set `REX_PAIR_FALLBACK` to one reviewer or an ordered list (for
+example `REX_PAIR_FALLBACK=codex,claude rex-pair open`, which checks it and passes it on to
+the review pane). A round or audit that fails on a usage limit is then rerun, as the next
+round, on the first reviewer in the list that this review hasn't used yet and that can run.
+If that one hits a limit too, the next one takes over, and so on. A review never goes back to
+a reviewer it has used, also in a later round or audit, and also one you switched to by hand.
+The banner says so at each step, and `rex-pair wait` follows every rerun. When none is left,
+`wait` prints `fallback: none left (...)`, with each entry's reason.
+
+**Set your reviewer order once.** In `~/.zshrc`:
+
+```sh
+export REX_PAIR_REVIEWER="${REX_PAIR_REVIEWER:-agy}"
+export REX_PAIR_FALLBACK="${REX_PAIR_FALLBACK:-codex,claude}"
+```
+
+Use the `${VAR:-default}` form: the review pane starts your shell after `rex-pair open` has
+set these, so a plain `export` would replace what `open` (or your command line) chose. A
+session started with another reviewer (`rex-pair open --reviewer codex`) leaves that one out
+of the list: here, its fallback is just `claude`.
 
 **Model and effort.** Each reviewer uses its CLI's default model unless you set
 `REX_PAIR_AGY_MODEL`, `REX_PAIR_CODEX_MODEL` or `REX_PAIR_CLAUDE_MODEL` (for example
@@ -255,7 +271,7 @@ it refuses while your own agy config has MCP servers, hooks or plugins. See
 | Variable | Default | |
 |---|---|---|
 | `REX_PAIR_REVIEWER` | `codex` | reviewer for new reviews (`review --reviewer` switches an existing one) |
-| `REX_PAIR_FALLBACK` | unset | in the review pane: rerun a round that hits a usage limit on this reviewer, in the same review. `open` checks it and passes it on; `open --greenlight` sets it from `--fallback` |
+| `REX_PAIR_FALLBACK` | unset | in the review pane: rerun a round that hits a usage limit on the next reviewer in this list (like `codex,claude`) that the review hasn't used, in the same review. `open` checks it and passes it on; `open --greenlight` sets it from `--fallback`, else from this |
 | `REX_PAIR_TIMEOUT` | `1200` | seconds per round before the reviewer is stopped |
 | `REX_PAIR_RUBRIC` | built in | your own plan-review instructions |
 | `REX_PAIR_CLAUDE_MODEL` | Claude Code's | model for the `claude` reviewer |

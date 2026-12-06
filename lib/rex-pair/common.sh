@@ -98,3 +98,8 @@ reviewer_opt_check() { # VAR VALUE model|effort [ALLOWED-EFFORTS...]
   for ok in "$@"; do [ "$v" = "$ok" ] && return 0; done
   die "$var must be one of: $*. Got: $v"
 }
+
+# Whether LIST is a fallback list: one to 8 reviewer names, separated by commas.
+fallback_list_ok() { # LIST
+  printf '%s' "$1" | LC_ALL=C grep -Eqx '[a-z0-9-]{1,32}(,[a-z0-9-]{1,32}){0,7}'
+}

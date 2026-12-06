@@ -91,7 +91,7 @@ rex-pair $REX_PAIR_VERSION: a reviewer agent reviews Claude Code plans; ExitPlan
 Usage:
   rex-pair open [REPO] [--reviewer NAME] [--name NAME] [-- CLAUDE-ARGS...]
                                               a Rex session: Claude left, review pane right
-  rex-pair open [REPO] [--name NAME] --greenlight [--fallback NAME|none] [--max N] [-- CLAUDE-ARGS...]
+  rex-pair open [REPO] [--name NAME] --greenlight [--fallback LIST|none] [--max N] [-- CLAUDE-ARGS...]
                                               the same, run unattended: see "Greenlight mode" in
                                               the README (never merges or releases)
   rex-pair doctor                             check the install; say how to fix problems
@@ -149,8 +149,9 @@ Environment:
   REX_PAIR_NOTIFY_BIN    the notifier command (default osascript on macOS, notify-send
                          elsewhere)
   REX_PAIR_GREENLIGHT=1  greenlight mode for a Claude session (open --greenlight sets it)
-  REX_PAIR_FALLBACK      in the review pane: rerun a round that hits a usage limit on this
-                         reviewer (open passes it on; open --greenlight --fallback sets it)
+  REX_PAIR_FALLBACK      in the review pane: rerun a round that hits a usage limit on the next
+                         reviewer in this list (like codex,claude) that the review hasn't used
+                         (open checks it and passes it on; open --greenlight --fallback sets it)
   REX_PAIR_GREENLIGHT_MAX  issues a greenlight session handles (open --max sets it)
   REX_PAIR_PROGRAM_STATUS  tell Rex the review pane's state (working, done, error):
                          auto (in a Rex pane on a terminal), always, never
@@ -267,13 +268,14 @@ reviewer_mismatch_note() { # RD RUN CURRENT
 
 # After a round that hit a usage limit with a usable fallback (see fallback_decide): run
 # the next one on the fallback, in this same review. Its status, banner and lock are done.
-# REX_PAIR_FALLBACK=none ends the chain, so a second limit can't switch back.
+# REX_PAIR_FALLBACK goes on unchanged: the review's own switch history keeps the chain from
+# going back to a reviewer it used, also across later review commands.
 review_fallback() { # RUN round|diff
   [ -n "$FALLBACK_TO" ] || return 0
   trap - EXIT INT TERM HUP
   local args=(review)
   [ "$2" = diff ] && args=(review --diff --base "$BASE")
-  exec env REX_PAIR_FALLBACK=none "REX_PAIR_SWITCH_REASON=usage limit" \
+  exec env "REX_PAIR_SWITCH_REASON=usage limit" \
     "$REX_PAIR_SELF" "${args[@]}" --run "$1" --reviewer "$FALLBACK_TO" -- "$REAL"
 }
 

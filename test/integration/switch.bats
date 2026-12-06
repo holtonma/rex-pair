@@ -196,7 +196,8 @@ runjson() { jq -r "$2" "$(run_dir "$1")/run.json"; }
   # An unusable fallback says so, and doesn't switch.
   REX_PAIR_FALLBACK=nosuch MOCK_FAIL_EVENT="$LIMIT" cr_round rev-fb-0003
   assert_failure
-  assert_output --partial 'fallback usage limit on codex; fallback nosuch is unavailable: '
+  assert_output --partial 'fallback usage limit on codex; nosuch is unavailable (unknown reviewer: nosuch'
+  assert_output --partial '; no fallback left'
   assert_equal "$(status_of rev-fb-0003 'fallback // "none"' round-6)" none
   # A timeout never falls back, whatever it printed.
   REX_PAIR_TIMEOUT=1 MOCK_SLEEP=5 MOCK_STDERR="$LIMIT" REX_PAIR_FALLBACK=claude cr_round rev-fb-0003
@@ -256,4 +257,135 @@ runjson() { jq -r "$2" "$(run_dir "$1")/run.json"; }
   assert_equal "$(printf '%s' "$output" | jq -r '.[0].reviewer')" claude
   run "$CR" status
   assert_output --partial 'rev-st-0001  claude  round 2 HOLD'
+}
+
+# ---- The fallback chain -------------------------------------------------------------------
+# REX_PAIR_FALLBACK is an ordered list. The mock agy fails with MOCK_RESULT_ERROR.
+
+@test "chain: agy, then codex, then claude, in one review; a limit on the last ends it" {
+  REX_PAIR_REVIEWER=agy MOCK_VERDICT=HOLD cr_start rev-ch-0001
+  assert_success
+  REX_PAIR_FALLBACK=codex,claude MOCK_RESULT_ERROR="$LIMIT" MOCK_FAIL_EVENT="$LIMIT" \
+    MOCK_IS_ERROR="$LIMIT" cr_round rev-ch-0001
+  assert_failure
+  assert_output --partial 'fallback usage limit on agy: rerunning as round 3 on codex'
+  assert_output --partial 'fallback usage limit on codex: rerunning as round 4 on claude'
+  assert_output --partial 'fallback usage limit on claude; codex was already used; no fallback left'
+  for n in 2 3 4; do assert_equal "$(status_of rev-ch-0001 outcome "round-$n")" failed; done
+  assert_equal "$(status_of rev-ch-0001 reviewer round-2)" agy
+  assert_equal "$(status_of rev-ch-0001 reviewer round-3)" codex
+  assert_equal "$(status_of rev-ch-0001 reviewer round-4)" claude
+  assert [ ! -e "$(run_dir rev-ch-0001)/round-5.status.json" ]
+  assert_equal "$(runjson rev-ch-0001 '[.switches[] | "\(.from)>\(.to)@\(.before)"] | join(" ")')" \
+    'agy>codex@round-3 codex>claude@round-4'
+  # The list ran out: codex was used, and claude is the reviewer that hit the limit.
+  assert_equal "$(status_of rev-ch-0001 'fallback_exhausted | map("\(.reviewer):\(.why)") | join(" ")' round-4)" \
+    'codex:used claude:used'
+  # wait follows both hops, then says the list ran out.
+  cr_wait --run rev-ch-0001 --round 2
+  assert_failure
+  assert_line 'fallback: round 2 failed on agy (usage limit); round 3 runs on codex'
+  assert_line 'fallback: round 3 failed on codex (usage limit); round 4 runs on claude'
+  assert_line 'fallback: none left (codex: used, claude: used)'
+  assert_line 'reviewer: claude'
+  assert_line 'outcome: failed'
+  # summary names every switch.
+  run "$CR" summary --run rev-ch-0001 -- "$PLAN"
+  assert_success
+  assert_output --partial 'Reviewer: agy, then codex from round 3 (usage limit), then claude from round 4 (usage limit).'
+}
+
+@test "chain: the next reviewer runs, and wait reports it, when the second one answers" {
+  REX_PAIR_REVIEWER=agy MOCK_VERDICT=HOLD cr_start rev-ch-0002
+  REX_PAIR_FALLBACK=codex,claude MOCK_RESULT_ERROR="$LIMIT" MOCK_VERDICT=SHIP cr_round rev-ch-0002
+  assert_success
+  assert_equal "$(status_of rev-ch-0002 reviewer round-3)" codex
+  assert_equal "$(status_of rev-ch-0002 'fallback_exhausted // "none"' round-2)" none
+  cr_wait --run rev-ch-0002 --round 2
+  assert_success
+  assert_line 'verdict: SHIP'
+  refute_line --partial 'none left'
+}
+
+@test "chain: an entry that can't run is skipped and named; the next one runs" {
+  REX_PAIR_REVIEWER=agy MOCK_VERDICT=HOLD cr_start rev-ch-0003
+  REX_PAIR_CODEX_BIN=/nonexistent/codex REX_PAIR_FALLBACK=codex,claude MOCK_RESULT_ERROR="$LIMIT" \
+    MOCK_VERDICT=SHIP cr_round rev-ch-0003
+  assert_success
+  assert_output --partial 'fallback usage limit on agy; codex is unavailable (codex is not on PATH'
+  assert_output --partial '; rerunning as round 3 on claude'
+  assert_equal "$(status_of rev-ch-0003 reviewer round-3)" claude
+}
+
+@test "chain: an audit walks the list too, keeping its base" {
+  REX_PAIR_REVIEWER=agy MOCK_VERDICT=SHIP cr_start rev-ch-0004
+  base="$(git -C "$TREPO" rev-parse HEAD)"
+  printf 'change\n' >>"$TREPO/file.txt"
+  REX_PAIR_FALLBACK=codex,claude MOCK_RESULT_ERROR="$LIMIT" MOCK_FAIL_EVENT="$LIMIT" MOCK_VERDICT=SHIP \
+    cr_diff rev-ch-0004 "$PLAN" --base "$base"
+  assert_success
+  assert_equal "$(status_of rev-ch-0004 reviewer diff-2)" codex
+  assert_equal "$(status_of rev-ch-0004 reviewer diff-3)" claude
+  assert_equal "$(status_of rev-ch-0004 base_commit diff-3)" "$base"
+  cr_wait --run rev-ch-0004 --audit 1
+  assert_success
+  assert_line 'fallback: audit 2 failed on codex (usage limit); audit 3 runs on claude'
+  assert_line 'reviewer: claude'
+}
+
+@test "chain: progress is kept in the review, across separate review commands" {
+  REX_PAIR_REVIEWER=agy MOCK_VERDICT=HOLD cr_start rev-ch-0005
+  # agy and codex hit limits; claude answers HOLD.
+  REX_PAIR_FALLBACK=codex,claude MOCK_RESULT_ERROR="$LIMIT" MOCK_FAIL_EVENT="$LIMIT" MOCK_VERDICT=HOLD \
+    cr_round rev-ch-0005
+  assert_success
+  assert_equal "$(runjson rev-ch-0005 .reviewer)" claude
+  # A later command with the same full list: claude hits a limit, and codex isn't retried.
+  REX_PAIR_FALLBACK=codex,claude MOCK_IS_ERROR="$LIMIT" cr_round rev-ch-0005
+  assert_failure
+  assert_output --partial 'usage limit on claude; codex was already used; no fallback left'
+  refute_output --partial rerunning
+  # An audit started later, as its own command: the same.
+  REX_PAIR_FALLBACK=codex,claude MOCK_IS_ERROR="$LIMIT" cr_diff rev-ch-0005
+  assert_failure
+  assert_output --partial 'no fallback left'
+  assert_equal "$(runjson rev-ch-0005 '.switches | length')" 2
+}
+
+@test "chain: a reviewer used by an asked-for switch never becomes a fallback" {
+  MOCK_VERDICT=HOLD cr_start rev-ch-0006
+  # codex -> agy, by hand; codex never hit a limit.
+  MOCK_VERDICT=HOLD cr_switch rev-ch-0006 agy
+  assert_success
+  REX_PAIR_FALLBACK=codex MOCK_RESULT_ERROR="$LIMIT" cr_round rev-ch-0006
+  assert_failure
+  assert_output --partial 'usage limit on agy; codex was already used; no fallback left'
+  cr_wait --run rev-ch-0006 --round 3
+  assert_failure
+  assert_line 'fallback: none left (codex: used)'
+}
+
+@test "chain: an unavailable entry and a limit on the last: the list ran out, with each reason" {
+  REX_PAIR_REVIEWER=agy MOCK_VERDICT=HOLD cr_start rev-ch-0007
+  REX_PAIR_CODEX_BIN=/nonexistent/codex REX_PAIR_FALLBACK=codex,claude MOCK_RESULT_ERROR="$LIMIT" \
+    MOCK_IS_ERROR="$LIMIT" cr_round rev-ch-0007
+  assert_failure
+  assert_equal "$(status_of rev-ch-0007 'fallback_exhausted | map("\(.reviewer):\(.why)") | join(" ")' round-3)" \
+    'codex:unavailable claude:used'
+  cr_wait --run rev-ch-0007 --round 2
+  assert_line 'fallback: none left (codex: unavailable, claude: used)'
+  # No list, or none: nothing is recorded, and no line.
+  for fb in '' none; do
+    REX_PAIR_FALLBACK="$fb" MOCK_IS_ERROR="$LIMIT" cr_round rev-ch-0007
+    assert_failure
+  done
+  assert_equal "$(status_of rev-ch-0007 'fallback_exhausted // "none"' round-5)" none
+  cr_wait --run rev-ch-0007 --round 5
+  refute_line --partial 'none left'
+  # A hand-edited reason or name that isn't one of the known values is never printed.
+  s="$(run_dir rev-ch-0007)/round-3.status.json"
+  jq '.fallback_exhausted = [{reviewer: "x\u001b[31m", why: "used"}, {reviewer: "codex", why: "<b>"}]' "$s" >"$s.new" &&
+    mv "$s.new" "$s"
+  cr_wait --run rev-ch-0007 --round 3
+  refute_line --partial 'none left'
 }
