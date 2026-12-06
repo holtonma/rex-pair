@@ -10,7 +10,7 @@
 # The codex-review (v5) variables: removed from both panes.
 LEGACY_ENV_UNSET=(-u CODEX_REVIEW -u CODEX_REVIEW_SESSION -u CODEX_REVIEW_PANE -u CODEX_REVIEW_REPO)
 
-cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback NAME|none] [--max N]] [-- CLAUDE-ARGS...]
+cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback LIST|none] [--max N]] [-- CLAUDE-ARGS...]
   local repo="" reviewer="${REX_PAIR_REVIEWER:-codex}"
   local claude_args=() green=0 fallback="" max="" sname="" has_sname=0
   while [ $# -gt 0 ]; do
@@ -28,7 +28,7 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
         ;;
       --greenlight) green=1 ;;
       --fallback)
-        [ $# -ge 2 ] || die "--fallback needs a reviewer name or none."
+        [ $# -ge 2 ] || die "--fallback needs a reviewer, a list like codex,claude, or none."
         shift
         fallback="$1"
         ;;
@@ -99,10 +99,12 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
     # shellcheck disable=SC2016 # expanded by that sh, from its own arguments
     chip=(/bin/sh -c 'printf "\033]7501;state=idle:app=%s\033\134" "$1"; shift; exec "$@"' rex-pair-pane "$app")
   fi
-  # The review pane reruns a round that hits a usage limit on REX_PAIR_FALLBACK. With
-  # greenlight, exactly its checked --fallback (none: nothing); otherwise, this one, checked.
+  # The review pane reruns a round that hits a usage limit on the next reviewer in
+  # REX_PAIR_FALLBACK. It always gets the fallback open resolved, none included, so a
+  # ${VAR:-default} line in the pane's shell profile can't replace it. With greenlight,
+  # that's GL_FALLBACK; otherwise REX_PAIR_FALLBACK, checked, when it is set.
   if [ "$green" = 1 ]; then
-    [ "$GL_FALLBACK" = none ] || paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$GL_FALLBACK")
+    paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$GL_FALLBACK")
   elif [ -n "${REX_PAIR_FALLBACK:-}" ]; then
     [ "$REX_PAIR_FALLBACK" = none ] || fallback_check "$reviewer" "$REX_PAIR_FALLBACK" REX_PAIR_FALLBACK
     paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$REX_PAIR_FALLBACK")
@@ -126,7 +128,7 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
 
   printf 'rex-pair: Rex session %s: Claude on the left, the %s review pane on the right.\n' "$name" "$reviewer"
   if [ "$green" = 1 ]; then
-    printf 'rex-pair: greenlight on (fallback %s, up to %s issues).\n' "$GL_FALLBACK" "$GL_MAX"
+    printf 'rex-pair: greenlight on (fallback %s, up to %s issues).\n' "$(fallback_words "$GL_FALLBACK")" "$GL_MAX"
   fi
   rex "do" session.select session_id="$sid" >/dev/null 2>&1 ||
     printf 'Switch to it in the Rex app (or turn on Remote Control in Rex Settings > General so rex-pair can switch for you).\n'
@@ -141,23 +143,51 @@ greenlight_setup() { # REVIEWER FALLBACK MAX
   GL_MAX="${3:-3}"
   case "$GL_MAX" in '' | *[!0-9]* | 0*) die "--max must be a number of issues from 1 to 20: $GL_MAX" ;; esac
   { [ "${#GL_MAX}" -le 2 ] && [ "$GL_MAX" -le 20 ]; } || die "--max must be a number of issues from 1 to 20: $GL_MAX"
+  # --fallback first; then REX_PAIR_FALLBACK from the environment, checked; then a default.
+  local src=--fallback
   GL_FALLBACK="$2"
+  if [ -z "$GL_FALLBACK" ] && [ -n "${REX_PAIR_FALLBACK:-}" ]; then
+    GL_FALLBACK="$REX_PAIR_FALLBACK" src=REX_PAIR_FALLBACK
+  fi
   if [ -z "$GL_FALLBACK" ]; then
     if [ "$1" = claude ]; then GL_FALLBACK=codex; else GL_FALLBACK=claude; fi
   fi
   [ "$GL_FALLBACK" = none ] && return 0
-  fallback_check "$1" "$GL_FALLBACK" --fallback
+  fallback_check "$1" "$GL_FALLBACK" "$src"
 }
 
-# A fallback reviewer must be another reviewer that can run here. SOURCE says where it came
-# from (--fallback or REX_PAIR_FALLBACK), for the message.
-fallback_check() { # REVIEWER FALLBACK SOURCE
-  [ "$2" != "$1" ] ||
-    die "$3 must differ from the reviewer ($1). Choose one of: $(available_reviewers), or none."
-  # Load and check it in a subshell, so this shell keeps the main reviewer's adapter.
-  local why
-  why="$( (load_reviewer "$2" && reviewer_check) 2>&1 >/dev/null)" ||
-    die "the fallback reviewer $2 can't run here (${why#rex-pair: }). Choose another with $3, or none."
+# "codex, then claude" for a fallback list.
+fallback_words() { # LIST
+  printf '%s' "$1" | sed 's/,/, then /g'
+}
+
+# A fallback list names up to 8 other reviewers, in order, each once, each able to run
+# here; or it is none, alone. SOURCE says where it came from (--fallback or
+# REX_PAIR_FALLBACK), for the message.
+fallback_check() { # REVIEWER LIST SOURCE
+  local fb why seen="," old_ifs reviewer="$1" src="$3"
+  case ",$2," in
+    ,none,) return 0 ;;
+    *,none,*) die "$3 can't mix none with reviewers: $(clean_text "$2"). Use none alone." ;;
+  esac
+  fallback_list_ok "$2" ||
+    die "$3 must be a reviewer, or up to 8 separated by commas (like codex,claude), or none: $(clean_text "$2")"
+  old_ifs="$IFS"
+  IFS=,
+  # shellcheck disable=SC2086 # split on commas; checked above to hold only [a-z0-9-]
+  set -- $2
+  IFS="$old_ifs"
+  for fb in "$@"; do
+    [ -f "$LIB_DIR/reviewers/$fb.sh" ] ||
+      die "$src names an unknown reviewer: $fb. Choose from: $(available_reviewers)."
+    [ "$fb" != "$reviewer" ] ||
+      die "$src must not name the reviewer itself ($reviewer). Choose others from: $(available_reviewers), or none."
+    case "$seen" in *",$fb,"*) die "$src names $fb twice." ;; esac
+    seen="$seen$fb,"
+    # Load and check it in a subshell, so this shell keeps the main reviewer's adapter.
+    why="$( (load_reviewer "$fb" && reviewer_check) 2>&1 >/dev/null)" ||
+      die "the fallback reviewer $fb can't run here (${why#rex-pair: }). Choose another with $src, or none."
+  done
 }
 
 # Refuse any permission bypass; note whether a permission mode was given (GL_HAS_MODE).

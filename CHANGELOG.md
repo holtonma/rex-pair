@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A fallback chain: `REX_PAIR_FALLBACK` (and `open --greenlight --fallback`) take an ordered
+  list, like `codex,claude`. A round that hits a usage limit is rerun on the first reviewer
+  in the list that the review hasn't used and that can run, then the next, and so on.
+  Progress is kept in the review's own switch history, so a later round or audit never goes
+  back to a reviewer it used. `wait` follows every hop and prints `fallback: none left (...)`
+  when the list runs out; the greenlight rule acts on that line. The README shows how to set
+  your reviewer order once in `~/.zshrc`. ([#32](https://github.com/holtonma/rex-pair/issues/32))
 - The `agy` reviewer: Google's Antigravity CLI, signed in with your Google account
   (`--reviewer agy`, `REX_PAIR_REVIEWER=agy`). It runs headless with deny rules, for that run
   only, on every action but reading, which win over your own agy settings. It refuses a repo
@@ -69,6 +76,9 @@ All notable changes to this project are documented here. The format follows
   ([#15](https://github.com/holtonma/rex-pair/issues/15))
 
 ### Changed
+- `open --greenlight` without `--fallback` now uses `REX_PAIR_FALLBACK` from the environment,
+  checked, before its default. `open` always passes the fallback it resolved to the review
+  pane, `none` included. ([#32](https://github.com/holtonma/rex-pair/issues/32))
 - The finding count in the banner, the notification and the status line now also counts
   findings written as `**1. Low: …`, `1. **Low, file:** …` and `**High (…) — …`, which
   showed as 0 findings before. Lines that start with a severity and a number (`**Low 1:`)

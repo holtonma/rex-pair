@@ -9,7 +9,7 @@
 
 RD="" PRE="" N="" KIND="" STATUS_FINAL="" PGID="" PGID_START="" VIEW_PID="" WATCH_PID=""
 STARTED="" HEAD="" DIRTY="" PLAN_SHA="" REPO="" BASE="" BASE_COMMIT="" REVIEWER_ERROR=""
-SCRATCH="" SCRATCH_LEFT="" START_EPOCH="" FALLBACK_TO=""
+SCRATCH="" SCRATCH_LEFT="" START_EPOCH="" FALLBACK_TO="" FALLBACK_EXHAUSTED=""
 
 git_head() { git -C "$1" rev-parse HEAD 2>/dev/null || printf 'none'; }
 git_dirty() {
@@ -36,6 +36,7 @@ write_status() { # outcome verdict exit_code
     --arg error "$REVIEWER_ERROR" --arg scratch_left "$SCRATCH_LEFT" \
     --arg model "${REVIEWER_MODEL:-}" --arg effort "${REVIEWER_EFFORT:-}" \
     --arg fallback "$FALLBACK_TO" --argjson next "$((N + 1))" \
+    --argjson exhausted "${FALLBACK_EXHAUSTED:-null}" \
     '{round: $round, kind: $kind, outcome: $outcome,
       verdict: (if $verdict == "" then null else $verdict end),
       exit_code: (if $code == "" then null else ($code | tonumber) end),
@@ -52,7 +53,8 @@ write_status() { # outcome verdict exit_code
       session: (if $session == "" then null else $session end),
       error: (if $error == "" then null else $error end), stderr_tail: $stderr}
      + (if $scratch_left == "" then {} else {scratch_left: $scratch_left} end)
-     + (if $fallback == "" then {} else {fallback: {reviewer: $fallback, next: $next}} end)' |
+     + (if $fallback == "" then {} else {fallback: {reviewer: $fallback, next: $next}} end)
+     + (if $exhausted == null then {} else {fallback_exhausted: $exhausted} end)' |
     publish "$PRE.status.json"
 }
 
@@ -122,14 +124,22 @@ usage_limited() { # TEXT
   printf '%s\n' "$1" | LC_ALL=C grep -Eiq 'usage limit|rate limit|quota|try again at|(^|[^0-9])429([^0-9]|$)'
 }
 
-# Whether a round that just ended should be rerun on REX_PAIR_FALLBACK: it failed (or gave
-# no verdict, with an error event) on a usage limit, and the fallback is a different,
-# usable reviewer. Sets FALLBACK_TO (empty: no rerun) and FALLBACK_NOTE (a banner line).
-# The fallback is checked in a subshell, so this round's adapter stays loaded.
-FALLBACK_NOTE=""
+# Every reviewer review RD has used: the one it runs on now, and each side of every switch,
+# asked for or automatic. A review never falls back to one of them.
+review_used_reviewers() { # RD
+  jq -r '([.reviewer // "codex"] + [(.switches // [])[] | .from, .to]) | .[] | strings' "$1/run.json" 2>/dev/null
+}
+
+# Whether a round that just ended should be rerun on the next reviewer in REX_PAIR_FALLBACK:
+# it failed (or gave no verdict, with an error event) on a usage limit. The first entry
+# this review hasn't used and that passes its check is chosen. Sets FALLBACK_TO (empty: no
+# rerun), FALLBACK_NOTE (a banner line) and, when no entry is left, FALLBACK_EXHAUSTED (a
+# JSON array of {reviewer, why}, why being used or unavailable). Entries are checked in a
+# subshell, so this round's adapter stays loaded.
+FALLBACK_NOTE="" FALLBACK_EXHAUSTED=""
 fallback_decide() { # OUTCOME
-  FALLBACK_TO="" FALLBACK_NOTE=""
-  local text fb why
+  FALLBACK_TO="" FALLBACK_NOTE="" FALLBACK_EXHAUSTED=""
+  local text list fb why used skipped="" gone="[]" old_ifs
   case "$1" in
     failed) text="$REVIEWER_ERROR
 $(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" ;;
@@ -138,16 +148,37 @@ $(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" ;;
   esac
   [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || return 0
   usage_limited "$text" || return 0
-  fb="${REX_PAIR_FALLBACK:-}"
-  case "$fb" in '' | none) return 0 ;; esac
-  [ "$fb" = "$REVIEWER_NAME" ] && return 0
-  if why="$( (load_reviewer "$fb" && reviewer_check) 2>&1 >/dev/null)"; then
-    FALLBACK_TO="$fb"
-    FALLBACK_NOTE="usage limit on $REVIEWER_NAME: rerunning as $(kind_word "$KIND") $((N + 1)) on $fb"
-  else
-    why="$(printf '%s\n' "$why" | awk 'NF { print; exit }' | head -c 200)"
-    FALLBACK_NOTE="usage limit on $REVIEWER_NAME; fallback $(clean_text "$fb") is unavailable: $(clean_text "${why:-its check failed}")"
+  list="${REX_PAIR_FALLBACK:-}"
+  case "$list" in '' | none) return 0 ;; esac
+  if ! fallback_list_ok "$list"; then
+    FALLBACK_NOTE="usage limit on $REVIEWER_NAME; REX_PAIR_FALLBACK isn't a list of reviewers, so no fallback"
+    return 0
   fi
+  used="$(review_used_reviewers "$RD")
+$REVIEWER_NAME"
+  old_ifs="$IFS"
+  IFS=,
+  # shellcheck disable=SC2086 # split on commas, checked above to hold only [a-z0-9-]
+  set -- $list
+  IFS="$old_ifs"
+  for fb in "$@"; do
+    if printf '%s\n' "$used" | grep -Fxq -- "$fb"; then
+      # The reviewer that just failed counts as used, but needs no mention.
+      [ "$fb" = "$REVIEWER_NAME" ] || skipped="$skipped; $fb was already used"
+      gone="$(jq -c --arg r "$fb" '. + [{reviewer: $r, why: "used"}]' <<<"$gone")"
+      continue
+    fi
+    if why="$( (load_reviewer "$fb" && reviewer_check) 2>&1 >/dev/null)"; then
+      FALLBACK_TO="$fb"
+      FALLBACK_NOTE="usage limit on $REVIEWER_NAME${skipped:-:}${skipped:+;} rerunning as $(kind_word "$KIND") $((N + 1)) on $fb"
+      return 0
+    fi
+    why="$(printf '%s\n' "$why" | awk 'NF { print; exit }' | head -c 200)"
+    skipped="$skipped; $fb is unavailable ($(clean_text "${why#rex-pair: }"))"
+    gone="$(jq -c --arg r "$fb" '. + [{reviewer: $r, why: "unavailable"}]' <<<"$gone")"
+  done
+  FALLBACK_NOTE="usage limit on $REVIEWER_NAME$skipped; no fallback left"
+  FALLBACK_EXHAUSTED="$gone"
   return 0
 }
 
