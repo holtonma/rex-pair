@@ -4,7 +4,7 @@
 # Read-only, enforced by agy's permission engine (policy, not an OS sandbox):
 #   --settings AGY_SETTINGS   for this run only, never saved: deny rules for every action
 #                             but reading (write_file, command, mcp, read_url, execute_url,
-#                             unsandboxed) and toolPermission request-review, so a tool that
+#                             download_url, unsandboxed) and toolPermission request-review, so a tool that
 #                             would need approval is refused in a headless run
 #   --sandbox                 terminal restrictions on, should a command ever get through
 #   --add-dir REVIEW_DIR      read access to the frozen plan and patch outside the repo
@@ -38,7 +38,7 @@ REVIEWER_MODEL="${REX_PAIR_AGY_MODEL:-}"
 REVIEWER_EFFORT="${REX_PAIR_AGY_EFFORT:-}"
 REVIEWER_EFFORTS="low medium high xhigh max"
 
-AGY_SETTINGS='{"toolPermission":"request-review","enableTerminalSandbox":true,"allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","unsandboxed(*)"]}}'
+AGY_SETTINGS='{"toolPermission":"request-review","enableTerminalSandbox":true,"allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)","unsandboxed(*)"]}}'
 # The folders agy reads agent config from (rules, MCP servers, hooks, plugins, agents).
 AGY_CONFIG_DIRS=".agents .agent _agents _agent"
 
@@ -56,8 +56,11 @@ agy_user_check() {
   # -H follows plugins itself if it is a symlink, as agy does. Anything there, or a plugins
   # entry that can't be listed (a file, a dangling link, no permission), refuses.
   if [ -e "$c/plugins" ] || [ -L "$c/plugins" ]; then
-    f="$(find -H "$c/plugins" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)" && [ -d "$c/plugins" ] ||
-      f="$c/plugins"
+    f="$c/plugins"
+    # Only a folder it can list counts as empty (there's no pipefail, so check first).
+    if [ -d "$c/plugins" ] && [ -r "$c/plugins" ] && [ -x "$c/plugins" ]; then
+      f="$(find -H "$c/plugins" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)"
+    fi
     [ -z "$f" ] ||
       die "agy would load your plugins ($c/plugins) during reviews, and they can run code. Uninstall them (agy plugin uninstall) or use another reviewer."
   fi

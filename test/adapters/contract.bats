@@ -216,7 +216,7 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   settings="$(args_of_call 1 | awk 'p { print; exit } $0 == "--settings" { p = 1 }')"
   assert_equal "$(jq -r .toolPermission <<<"$settings")" request-review
   assert_equal "$(jq -r '.permissions.deny | sort | join(" ")' <<<"$settings")" \
-    'command(*) execute_url(*) mcp(*) read_url(*) unsandboxed(*) write_file(*)'
+    'command(*) download_url(*) execute_url(*) mcp(*) read_url(*) unsandboxed(*) write_file(*)'
   assert_equal "$(jq -r '.permissions.allow // [] | length' <<<"$settings")" 0
 }
 
@@ -396,6 +396,22 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   cr_start rev-ag-plug04 "$other"
   assert_failure
   assert_output --partial 'plugins'
+  # A folder it can't list (no read or no search permission).
+  mv "$c/plugins" "$BATS_TEST_TMPDIR/old-file"
+  mkdir "$c/plugins"
+  for mode in 000 111 444; do
+    chmod "$mode" "$c/plugins"
+    cr_start "rev-ag-plug-$mode" "$other"
+    chmod 755 "$c/plugins"
+    assert_failure
+    assert_output --partial 'plugins'
+  done
+}
+
+@test "codex: a model needs --model on both exec and exec resume" {
+  MOCK_HELP_MISSING=--model REX_PAIR_CODEX_MODEL=gpt-x cr_start rev-cx-nomod
+  assert_failure
+  assert_output --partial "no 'exec --model'"
 }
 
 @test "agy: an agy without a flag it needs is refused with 'update agy'" {

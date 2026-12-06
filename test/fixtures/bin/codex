@@ -21,7 +21,7 @@
 set -u
 
 help_text() { # the flags codex-review checks for
-  local flags="--json --output-last-message -o --sandbox -s -C --cd --skip-git-repo-check"
+  local flags="--json --output-last-message -o --sandbox -s -C --cd --skip-git-repo-check --model -m"
   [ -n "${MOCK_HELP_MISSING:-}" ] && flags="$(printf '%s' "$flags" | sed "s/${MOCK_HELP_MISSING}//g")"
   printf 'Usage: codex exec [OPTIONS] [PROMPT]\n%s\n' "$flags"
 }

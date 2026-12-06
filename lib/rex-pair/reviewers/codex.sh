@@ -56,6 +56,8 @@ REVIEWER_SCRATCH=yes
 REVIEWER_MODEL="${REX_PAIR_CODEX_MODEL:-}"
 # shellcheck disable=SC2034
 REVIEWER_EFFORT="${REX_PAIR_CODEX_EFFORT:-}"
+# Codex 0.172 documents low, medium, high, xhigh and max for model_reasoning_effort, and
+# says none and minimal aren't supported (checked in the 0.172.0 binary, 2026-12).
 REVIEWER_EFFORTS="low medium high xhigh max"
 
 reviewer_bin() { printf '%s' "${REX_PAIR_CODEX_BIN:-codex}"; }
@@ -74,6 +76,10 @@ reviewer_check() {
   case "$h" in *--output-last-message*) ;; *) die "this codex has no 'exec -o'; update Codex." ;; esac
   case "$r" in *--output-last-message*) ;; *) die "this codex has no 'exec resume -o'; update Codex." ;; esac
   case "$h" in *--skip-git-repo-check*) ;; *) die "this codex has no 'exec --skip-git-repo-check'; update Codex." ;; esac
+  if [ -n "$REVIEWER_MODEL" ]; then
+    case "$h" in *--model*) ;; *) die "this codex has no 'exec --model'; update Codex." ;; esac
+    case "$r" in *--model*) ;; *) die "this codex has no 'exec resume --model'; update Codex." ;; esac
+  fi
   case "$r" in *--skip-git-repo-check*) ;; *) die "this codex has no 'exec resume --skip-git-repo-check'; update Codex." ;; esac
 }
 
