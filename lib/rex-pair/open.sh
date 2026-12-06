@@ -151,7 +151,7 @@ greenlight_setup() { # REVIEWER FALLBACK MAX
   if [ -z "$GL_FALLBACK" ] && [ -n "${REX_PAIR_FALLBACK:-}" ]; then
     GL_FALLBACK="$(fallback_without "$1" "$REX_PAIR_FALLBACK")" src=REX_PAIR_FALLBACK
     # A list that named only this reviewer leaves nothing: greenlight's default applies.
-    [ "$GL_FALLBACK" = none ] && [ "$REX_PAIR_FALLBACK" != none ] && GL_FALLBACK=""
+    [ "$GL_FALLBACK" = none ] && [ "$REX_PAIR_FALLBACK" != none ] && GL_FALLBACK="" src=--fallback
   fi
   if [ -z "$GL_FALLBACK" ]; then
     if [ "$1" = claude ]; then GL_FALLBACK=codex; else GL_FALLBACK=claude; fi
