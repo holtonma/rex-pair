@@ -312,15 +312,13 @@ EOF
   assert [ ! -e "$pre.scratch" ]
 }
 
-@test "claude and gemini get no scratch folder: cwd is the repo, nothing recorded" {
+@test "claude and agy get no scratch folder: cwd is the repo, nothing recorded" {
   REX_PAIR_REVIEWER=claude cr_start rev-scr-0012
   assert_success
   assert_equal "$(call_value 1 cwd)" "$TREPO"
   run ls "$(run_dir rev-scr-0012)"
   refute_output --partial '.scratch'
-  export REX_PAIR_REVIEWER=gemini REX_PAIR_ALLOW_UNSANDBOXED=1 GEMINI_API_KEY=test-key
-  export REX_PAIR_TEST_GEMINI_SYSDIR="$BATS_TEST_TMPDIR/gemini-sys"
-  mkdir -p "$REX_PAIR_TEST_GEMINI_SYSDIR"
+  export REX_PAIR_REVIEWER=agy
   other="$PLANS/other.md"
   cp "$PLAN" "$other"
   cr_start rev-scr-0013 "$other"

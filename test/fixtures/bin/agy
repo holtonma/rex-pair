@@ -1,0 +1,100 @@
+#!/bin/bash
+# A stand-in for `agy -p= --input-format stream-json --output-format stream-json` (agy 1.5),
+# close enough for the agy reviewer adapter. The prompt arrives as one stream-json input
+# message on stdin. Events are shaped like the real CLI's: init, step_update, result.
+#
+#   MOCK_LOG, MOCK_VERDICT (SHIP | HOLD | none), MOCK_EXIT, MOCK_SLEEP, MOCK_STDERR,
+#   MOCK_STARTED, MOCK_RELEASE, MOCK_BODY_FILE, MOCK_CHILD_PIDFILE, MOCK_HELP_MISSING
+#   MOCK_SESSION        conversation ID for a new conversation (default agy-conv-1)
+#   MOCK_RESULT_ERROR   end with a result of status ERROR carrying this message, exit 1
+#   MOCK_RESULT_ERROR_NOMSG end with a result of status ERROR and no message, exit 0
+#   MOCK_JUNK_LINE      print this non-JSON line on stdout before the result
+set -u
+
+if [ "${1:-}" = --help ]; then
+  flags="--add-dir --conversation --effort --input-format --model --output-format --print -p --resume --sandbox --settings --mode --dangerously-skip-permissions"
+  [ -n "${MOCK_HELP_MISSING:-}" ] && flags="$(printf '%s' "$flags" | sed "s/${MOCK_HELP_MISSING}//g")"
+  printf 'Usage of agy:\n%s\n' "$flags"
+  exit 0
+fi
+
+resume=""
+args=("$@")
+i=0
+while [ "$i" -lt "${#args[@]}" ]; do
+  [ "${args[$i]}" = --conversation ] && resume="${args[$((i + 1))]}"
+  i=$((i + 1))
+done
+
+input="$(cat)"
+event="$(printf '%s' "$input" | jq -r '.event // empty' 2>/dev/null)"
+prompt="$(printf '%s' "$input" | jq -r '.message.content // empty' 2>/dev/null)"
+if [ "$event" != user ]; then
+  printf '{"event":"result","result":{"status":"ERROR","error":"stream input message is missing the \\"event\\" field"}}\n'
+  exit 1
+fi
+
+if [ -n "${MOCK_LOG:-}" ]; then
+  {
+    printf -- '--- call\n'
+    printf 'resume=%s\n' "$resume"
+    printf 'cwd=%s\n' "$(pwd -P)"
+    printf 'stdin_bytes=%s\n' "${#prompt}"
+    printf 'stdin_event=%s\n' "$event"
+    printf 'env_CODEX_REVIEW=%s\n' "${CODEX_REVIEW-<unset>}"
+    printf 'env_REX_PAIR=%s\n' "${REX_PAIR-<unset>}"
+    for v in TMPDIR REX_SERVER REX_BLOCK REX_SESSION REX_PAIR_SESSION REX_PAIR_PANE; do
+      printf 'env_%s=%s\n' "$v" "${!v-<unset>}"
+    done
+    for a in "$@"; do printf 'arg=%s\n' "$a"; done
+  } >>"$MOCK_LOG"
+fi
+
+[ -n "${MOCK_STARTED:-}" ] && : >"$MOCK_STARTED"
+if [ -n "${MOCK_CHILD_PIDFILE:-}" ]; then
+  sleep 300 &
+  printf '%s\n' "$!" >"$MOCK_CHILD_PIDFILE"
+fi
+[ -n "${MOCK_STDERR:-}" ] && printf '%s\n' "$MOCK_STDERR" >&2
+
+conv="${resume:-${MOCK_SESSION:-agy-conv-1}}"
+jq -cn --arg c "$conv" '{event: "init", conversation_id: $c, init: {model: "agy-mock", tools: ["view_file", "grep_search"], permission_mode: "request-review"}}'
+jq -cn --arg c "$conv" '{event: "step_update", step_update: {conversation_id: $c, step_index: 0, state: "DONE", step_type: "user_input"}}'
+jq -cn --arg c "$conv" '{event: "step_update", step_update: {conversation_id: $c, step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: "view_file", tool_info: {name: "view_file", parameters: {AbsolutePath: "plan.md"}}}}'
+
+if [ -n "${MOCK_RELEASE:-}" ]; then
+  n=0
+  while [ ! -e "$MOCK_RELEASE" ]; do
+    n=$((n + 1))
+    [ "$n" -le 600 ] || exit 75
+    sleep 0.1
+  done
+fi
+[ "${MOCK_SLEEP:-0}" != 0 ] && sleep "$MOCK_SLEEP"
+[ -n "${MOCK_JUNK_LINE:-}" ] && printf '%s\n' "$MOCK_JUNK_LINE"
+
+if [ -n "${MOCK_RESULT_ERROR:-}" ]; then
+  jq -cn --arg c "$conv" --arg m "$MOCK_RESULT_ERROR" '{event: "result", result: {conversation_id: $c, status: "ERROR", response: "", error: $m, finished_reason: "error"}}'
+  exit "${MOCK_EXIT:-1}"
+fi
+
+if [ -n "${MOCK_BODY_FILE:-}" ]; then
+  body="$(cat "$MOCK_BODY_FILE")"
+else
+  body="Mock agy review (resume=${resume:-no}).
+
+1. High: something to fix."
+  [ "${MOCK_VERDICT:-SHIP}" != none ] && body="$body
+
+VERDICT: ${MOCK_VERDICT:-SHIP}"
+fi
+half=$((${#body} / 2))
+jq -cn --arg c "$conv" --arg t "${body:0:$half}" '{event: "step_update", step_update: {conversation_id: $c, step_index: 2, state: "ACTIVE", step_type: "agent_response", text_delta: $t}}'
+jq -cn --arg c "$conv" --arg t "${body:$half}" '{event: "step_update", step_update: {conversation_id: $c, step_index: 2, state: "DONE", step_type: "agent_response", text_delta: $t}}'
+
+if [ -n "${MOCK_RESULT_ERROR_NOMSG:-}" ]; then
+  jq -cn --arg c "$conv" '{event: "result", result: {conversation_id: $c, status: "ERROR", response: ""}}'
+  exit 0
+fi
+jq -cn --arg c "$conv" --arg t "$body" '{event: "result", result: {conversation_id: $c, status: "SUCCESS", response: $t, num_turns: 1}}'
+exit "${MOCK_EXIT:-0}"

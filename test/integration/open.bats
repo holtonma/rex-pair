@@ -98,6 +98,26 @@ rex_call() {
   refute_line --partial REX_PAIR_NOTIFY
 }
 
+@test "open: reviewer model and effort settings are checked and passed on to the review pane" {
+  REX_PAIR_AGY_MODEL=gemini-4-neon-high REX_PAIR_CODEX_EFFORT=xhigh run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_AGY_MODEL=gemini-4-neon-high
+  assert_line REX_PAIR_CODEX_EFFORT=xhigh
+  refute_line --partial REX_PAIR_CLAUDE_MODEL
+  run rex_call split
+  refute_line --partial REX_PAIR_AGY_MODEL
+  : >"$MOCK_LOG"
+  REX_PAIR_CLAUDE_EFFORT=huge run "$CR" open "$TREPO"
+  assert_failure
+  assert_output --partial 'REX_PAIR_CLAUDE_EFFORT must be one of'
+  REX_PAIR_CODEX_MODEL='-x' run "$CR" open "$TREPO"
+  assert_failure
+  assert_output --partial 'REX_PAIR_CODEX_MODEL must be a model name'
+  run rex_call new
+  assert_output '' # rex never ran
+}
+
 @test "open: defaults to the current folder" {
   cd "$TREPO"
   run "$CR" open

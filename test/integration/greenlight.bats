@@ -258,11 +258,11 @@ approve_cmd() { jq -r '.hooks.PermissionRequest[] | select(.matcher == "ExitPlan
   assert_line REX_PAIR_FALLBACK=codex
   assert_line REX_PAIR_GREENLIGHT_MAX=5
   rm -f "$MOCK_LOG"
-  # A fallback that can't run says why (gemini needs its opt-in), before rex.
-  run "$CR" open "$TREPO" --greenlight --fallback gemini
+  # A fallback that can't run says why (here: its CLI is missing), before rex.
+  REX_PAIR_AGY_BIN="$BATS_TEST_TMPDIR/no-such-agy" run "$CR" open "$TREPO" --greenlight --fallback agy
   assert_failure
-  assert_output --partial 'fallback reviewer gemini'
-  assert_output --partial 'REX_PAIR_ALLOW_UNSANDBOXED'
+  assert_output --partial 'fallback reviewer agy'
+  assert_output --partial 'agy is not on PATH'
   assert [ ! -e "$MOCK_LOG" ]
   rm -f "$MOCK_LOG"
   run "$CR" open "$TREPO" --greenlight --fallback none
@@ -343,11 +343,11 @@ claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude"
 
 @test "open: the review pane gets greenlight's fallback for usage limits, exactly" {
   cr_install
-  REX_PAIR_FALLBACK=gemini run "$CR" open "$TREPO" --greenlight
+  REX_PAIR_FALLBACK=agy run "$CR" open "$TREPO" --greenlight
   assert_success
   run rex_call new
   assert_line REX_PAIR_FALLBACK=claude
-  refute_line REX_PAIR_FALLBACK=gemini
+  refute_line REX_PAIR_FALLBACK=agy
   # --fallback none: nothing for the review pane, whatever open's environment says.
   : >"$MOCK_LOG"
   REX_PAIR_FALLBACK=claude run "$CR" open "$TREPO" --greenlight --fallback none

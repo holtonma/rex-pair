@@ -16,6 +16,8 @@ SUMMARY_MAX=20
 SUMMARY_JQ_DEFS='
 def name: if type == "string" and test("^[a-z0-9-]{1,32}$") then . else "?" end;
 def commit: if type == "string" and test("^[0-9a-f]{7,64}$") then .[0:12] else null end;
+def model: if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$") then . else null end;
+def effort: if . == "low" or . == "medium" or . == "high" or . == "xhigh" or . == "max" then . else null end;
 def clean:
   gsub("\t"; " ")
   | gsub("[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"; "");
@@ -57,7 +59,8 @@ summary_item() { # RUNDIR round|diff N
     --argjson max "$SUMMARY_MAX" --slurpfile st "$s" "$SUMMARY_JQ_DEFS"'
     ($st[0] // {} | if type == "object" then . else {} end) as $s |
     {kind: (if $kind == "diff" then "audit" else "round" end), n: $n,
-     reviewer: ($s.reviewer | name), outcome: $outcome,
+     reviewer: ($s.reviewer | name), model: ($s.model | model), effort: ($s.effort | effort),
+     outcome: $outcome,
      verdict: (if $verdict == "" then null else $verdict end), result: $label,
      review: $review, findings_total: ($heads | length), findings: $heads[0:$max],
      base: (if $kind == "diff" then ($s.base_commit | commit) else null end),
@@ -112,7 +115,9 @@ summary_markdown() {
          + ([$r.items[] |
              "| \(step)"
              + (if .base and .base != $r.base then " (base `\(.base)`)" else "" end)
-             + " | \(.reviewer) | \(.result)"
+             + " | \(.reviewer)"
+             + (if .model or .effort then " (" + ([(.model // empty | "`\(.)`"), (.effort // empty)] | join(", ")) + ")" else "" end)
+             + " | \(.result)"
              + (if .fallback_next then " (usage limit; rerun as \(if .kind == "audit" then "audit" else "round" end) \(.fallback_next))" else "" end)
              + " | \(if .review then .findings_total else "–" end) |\n"] | join(""))
        end)

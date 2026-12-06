@@ -81,3 +81,20 @@ test_pause() {
     i=$((i + 1))
   done
 }
+
+# Check a reviewer's model or effort setting before it goes into argv. Empty means unset.
+# A model can't start with "-", so it can never be read as a flag.
+reviewer_opt_check() { # VAR VALUE model|effort [ALLOWED-EFFORTS...]
+  local var="$1" v="$2" kind="$3" ok=""
+  shift 3
+  [ -n "$v" ] || return 0
+  if [ "$kind" = model ]; then
+    case "$v" in *"
+"*) die "$var must be a model name on one line." ;; esac
+    printf '%s' "$v" | LC_ALL=C grep -Eqx '[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}' ||
+      die "$var must be a model name (letters, digits, . _ : / -; up to 80, not starting with -): $v"
+    return 0
+  fi
+  for ok in "$@"; do [ "$v" = "$ok" ] && return 0; done
+  die "$var must be one of: $*. Got: $v"
+}

@@ -68,6 +68,9 @@ load_reviewer() { # NAME
   esac
   [ -f "$LIB_DIR/reviewers/$1.sh" ] || die "unknown reviewer: $1 (available: $(available_reviewers))"
   REVIEWER_SCRATCH="" # optional in the contract: only adapters that want one set it
+  # Set by the adapter from its own variables when sourced, checked by its reviewer_check
+  # (always before a round's first status), used by its argv and recorded in each status.
+  REVIEWER_MODEL="" REVIEWER_EFFORT=""
   # shellcheck source=../lib/rex-pair/reviewers/codex.sh
   . "$LIB_DIR/reviewers/$1.sh"
 }
@@ -136,9 +139,9 @@ Environment:
   REX_PAIR_RUBRIC        your own plan-review instructions, replacing the built-in ones
   REX_PAIR_CODEX_BIN     the codex command (default codex)
   REX_PAIR_CLAUDE_BIN    the claude command, for the claude reviewer (default claude)
-  REX_PAIR_CLAUDE_MODEL  model for the claude reviewer (default: Claude Code's default)
-  REX_PAIR_GEMINI_BIN    the gemini command, for the gemini reviewer (default gemini)
-  REX_PAIR_GEMINI_MODEL  model for the gemini reviewer (default: Gemini CLI's default)
+  REX_PAIR_AGY_BIN       the agy command, for the agy reviewer (default agy)
+  REX_PAIR_<R>_MODEL     model for reviewer R (AGY, CODEX or CLAUDE; default: its CLI's)
+  REX_PAIR_<R>_EFFORT    reasoning effort for reviewer R: low, medium, high, xhigh or max
   REX_PAIR_COLOR         colors in the review pane: auto (on a terminal), always, never;
                          NO_COLOR turns them off either way
   REX_PAIR_NOTIFY        when a round finishes: on (desktop notification and bell),
@@ -151,7 +154,6 @@ Environment:
   REX_PAIR_GREENLIGHT_MAX  issues a greenlight session handles (open --max sets it)
   REX_PAIR_PROGRAM_STATUS  tell Rex the review pane's state (working, done, error):
                          auto (in a Rex pane on a terminal), always, never
-  REX_PAIR_ALLOW_UNSANDBOXED=1  allow the experimental gemini reviewer (needs GEMINI_API_KEY)
 EOF
 }
 

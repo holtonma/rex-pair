@@ -34,6 +34,7 @@ write_status() { # outcome verdict exit_code
     --arg session "$(jq -r '.session // ""' "$RD/run.json")" \
     --arg stderr "$(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" \
     --arg error "$REVIEWER_ERROR" --arg scratch_left "$SCRATCH_LEFT" \
+    --arg model "${REVIEWER_MODEL:-}" --arg effort "${REVIEWER_EFFORT:-}" \
     --arg fallback "$FALLBACK_TO" --argjson next "$((N + 1))" \
     '{round: $round, kind: $kind, outcome: $outcome,
       verdict: (if $verdict == "" then null else $verdict end),
@@ -46,6 +47,8 @@ write_status() { # outcome verdict exit_code
       base: (if $base == "" then null else $base end),
       base_commit: (if $base_commit == "" then null else $base_commit end),
       plan_sha: $plan_sha, review_sha: $review_sha, reviewer: $reviewer,
+      model: (if $model == "" then null else $model end),
+      effort: (if $effort == "" then null else $effort end),
       session: (if $session == "" then null else $session end),
       error: (if $error == "" then null else $error end), stderr_tail: $stderr}
      + (if $scratch_left == "" then {} else {scratch_left: $scratch_left} end)

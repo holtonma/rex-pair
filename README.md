@@ -3,7 +3,7 @@
 **A second agent reviews Claude Code's plan before Claude is allowed to act on it.**
 
 rex-pair opens a [Rex](https://www.superlogical.com/rex) session with two panes: Claude Code on
-the left, a read-only reviewer (Codex or Claude; Gemini is experimental) on the right. When Claude finishes a plan, it
+the left, a read-only reviewer (Codex, Claude, or Google's Antigravity CLI, `agy`) on the right. When Claude finishes a plan, it
 sends it to the reviewer and revises until the reviewer says `VERDICT: SHIP`. A hook blocks
 `ExitPlanMode` until then, for that exact plan text (or until 4 rounds are done, or you
 `skip`). After implementing, Claude has the reviewer audit the diff too.
@@ -39,8 +39,9 @@ The background story: [Exploring Rex (Part 1): addressable panes](https://holton
 
 - macOS (Rex is macOS-only), bash 3.2 or later, and `jq`
 - [Rex](https://www.superlogical.com/rex) and [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-- A reviewer CLI, signed in: [Codex](https://github.com/openai/codex) (default) or Claude Code
-  ([Gemini CLI](https://github.com/google-gemini/gemini-cli) 0.72+ is experimental)
+- A reviewer CLI, signed in: [Codex](https://github.com/openai/codex) (default), Claude Code,
+  or the [Antigravity CLI](https://antigravity.google/product/antigravity-cli/) (`agy`; run
+  `agy` once to sign in with your Google account)
 
 ## Install
 
@@ -82,7 +83,7 @@ what went wrong). To hear about it instead of watching, set `REX_PAIR_NOTIFY=on`
 notification and a terminal bell), for example `REX_PAIR_NOTIFY=on rex-pair open`.
 In Rex, the review pane also reports its state (working, done or error)
 through Rex's program status, so Rex's chrome shows it. It also shows a chip named after its
-reviewer (`codex`, `gemini`, or Claude's ✳ claude), next to the ✳ claude chip Claude Code
+reviewer (`codex`, `agy`, or Claude's ✳ claude), next to the ✳ claude chip Claude Code
 puts on the left pane. A round sets that chip in whatever Rex pane it runs in, so a
 fallback reviewer's run moves it to the new reviewer.
 
@@ -207,7 +208,7 @@ printf '%s' "$input" | rex-pair statusline
 |---|---|---|---|
 | `codex` (default) | OS sandbox: it can write only to a scratch folder made for each round and deleted after it | yes, from that folder | yes |
 | `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
-| `gemini` (experimental) | Gemini CLI policy: an admin policy that allows only file-reading tools; a clean Gemini home; the repo untrusted | no | yes |
+| `agy` | agy permission rules for that run only: everything but reading denied; refused on a repo with its own agy config | no | yes |
 
 Set a default with `REX_PAIR_REVIEWER=claude`. It picks the reviewer when a review starts;
 a review keeps that reviewer, and says so if `REX_PAIR_REVIEWER` later differs.
@@ -231,11 +232,23 @@ A round or audit that fails on a usage limit is then rerun once, as the next rou
 reviewer. The banner says so, and `rex-pair wait` follows the rerun. A second limit, on the
 fallback, ends there.
 
-`gemini` is **experimental**: its read-only setup was checked against the Gemini CLI 0.72
-source, not yet in a live run, so rex-pair refuses it unless `REX_PAIR_ALLOW_UNSANDBOXED=1`.
-It needs `GEMINI_API_KEY` (or Vertex AI: `GOOGLE_GENAI_USE_VERTEXAI=true` plus
-`GOOGLE_API_KEY`, or `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`). Google sign-in no
-longer works for Gemini CLI, and the reviewer doesn't use your `~/.gemini` login or settings.
+**Model and effort.** Each reviewer uses its CLI's default model unless you set
+`REX_PAIR_AGY_MODEL`, `REX_PAIR_CODEX_MODEL` or `REX_PAIR_CLAUDE_MODEL` (for example
+`gemini-4-neon-high`, `gpt-6-astra` or `opus`; `agy models` lists agy's), and its reasoning
+effort with `REX_PAIR_<REVIEWER>_EFFORT` (`low`, `medium`, `high`, `xhigh` or `max`).
+`rex-pair open` checks them and passes them on to the review pane. Each round's status, and
+`rex-pair summary`, record the model and effort it used. To set them in your shell profile,
+keep a value already set (by `open` or on the command line) winning:
+
+```sh
+export REX_PAIR_AGY_MODEL="${REX_PAIR_AGY_MODEL:-gemini-4-neon-high}"
+```
+
+**agy** (Google's Antigravity CLI) runs with your own agy login. A run denies every action
+but reading, whatever your agy settings allow. It refuses a repo that has its own agy
+config (`.agents/` and similar), because agy would start any MCP server listed there, and
+it refuses while your own agy config has MCP servers, hooks or plugins. See
+[SECURITY.md](SECURITY.md).
 
 ## Configuration
 
@@ -246,14 +259,14 @@ longer works for Gemini CLI, and the reviewer doesn't use your `~/.gemini` login
 | `REX_PAIR_TIMEOUT` | `1200` | seconds per round before the reviewer is stopped |
 | `REX_PAIR_RUBRIC` | built in | your own plan-review instructions |
 | `REX_PAIR_CLAUDE_MODEL` | Claude Code's | model for the `claude` reviewer |
-| `REX_PAIR_GEMINI_MODEL` | Gemini CLI's | model for the `gemini` reviewer |
-| `REX_PAIR_CODEX_BIN`, `REX_PAIR_CLAUDE_BIN`, `REX_PAIR_GEMINI_BIN` | `codex`, `claude`, `gemini` | reviewer commands |
+| `REX_PAIR_AGY_MODEL`, `REX_PAIR_CODEX_MODEL` | the CLI's | model for the `agy` / `codex` reviewer |
+| `REX_PAIR_AGY_EFFORT`, `REX_PAIR_CODEX_EFFORT`, `REX_PAIR_CLAUDE_EFFORT` | the CLI's | reasoning effort: `low`, `medium`, `high`, `xhigh` or `max` |
+| `REX_PAIR_CODEX_BIN`, `REX_PAIR_CLAUDE_BIN`, `REX_PAIR_AGY_BIN` | `codex`, `claude`, `agy` | reviewer commands |
 | `REX_PAIR_COLOR` | `auto` | colors in the review pane: `auto` (on a terminal), `always`, `never`; `NO_COLOR` turns them off |
 | `REX_PAIR_NOTIFY` | `off` | when a round finishes: `on` (desktop notification and bell), `desktop`, `bell` or `off`. `open` passes it on to the review pane |
 | `REX_PAIR_NOTIFY_BIN` | `osascript` on macOS, `notify-send` elsewhere | the desktop notifier command |
 | `REX_PAIR_GREENLIGHT` | unset | `1` turns on greenlight mode in a Claude session; `open --greenlight` sets it, with `REX_PAIR_FALLBACK` and `REX_PAIR_GREENLIGHT_MAX` |
 | `REX_PAIR_PROGRAM_STATUS` | `auto` | report the review pane's state and reviewer chip to Rex (OSC 7501): `auto` (in a Rex pane on a terminal), `always`, `never` (no chip either); `rex-pair open` passes it on to the review pane |
-| `REX_PAIR_ALLOW_UNSANDBOXED` | unset | `1` allows the experimental `gemini` reviewer |
 | `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |
 
 ## Coming from codex-review
@@ -316,7 +329,8 @@ plan. `REX_PAIR_TIMEOUT` caps it, and `skip` is there when you've already decide
 
 **Which reviewer should I use?** Codex, the default: it's held read-only by an OS sandbox
 and can run the tests. Use Claude if you don't have Codex; it's read-only by policy and
-can't run tests. Gemini is experimental.
+can't run tests. Use agy to review with your Google account; it's read-only by policy
+too, and can't run tests.
 
 **Does it work outside Rex, or on Linux?** No. It drives Rex panes, and Rex is macOS-only.
 CI also runs on Linux, to keep the shell code portable.

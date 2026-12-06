@@ -1,0 +1,158 @@
+# shellcheck shell=bash
+# Reviewer adapter: Google's Antigravity CLI (`agy`), headless.
+#
+# Read-only, enforced by agy's permission engine (policy, not an OS sandbox):
+#   --settings AGY_SETTINGS   for this run only, never saved: deny rules for every action
+#                             but reading (write_file, command, mcp, read_url, execute_url,
+#                             unsandboxed) and toolPermission request-review, so a tool that
+#                             would need approval is refused in a headless run
+#   --sandbox                 terminal restrictions on, should a command ever get through
+#   --add-dir REVIEW_DIR      read access to the frozen plan and patch outside the repo
+# It runs in the repo, can't run the tests, and resumes with --conversation.
+#
+# Checked live with agy 1.5.25 (2026-12), signed in with a Google account:
+#   - the deny rules win over the user's own settings.json, even with toolPermission
+#     always-proceed and allow rules for write_file and command there.
+#   - a subagent it defines inherits the deny rules; run_workflow is caught by
+#     unsandboxed(*); the browser, notebook and file-edit tools aren't offered headless.
+#     search_web still works (a read; no rule covers it). A schedule call waits until
+#     the round's timeout.
+#   - the prompt can't come from plain stdin: it is sent as one stream-json input message
+#     ({"event":"user","message":{"content":...}}) with -p= and --input-format stream-json.
+#   - the login lives under the real home folder, so agy uses the user's ~/.gemini: an
+#     empty home asks for a new sign-in. Not signed in, a run fails at once.
+#   - agy loads the repo's .agents/ folder (and .agent/, _agents/, _agent/) even from a
+#     folder added with --add-dir: rules, and MCP servers, which it starts (running their
+#     command) even with mcp(*) denied. So agy refuses a repo, or a review folder, that
+#     has one, and refuses while the user's own agy config has MCP servers, hooks or
+#     plugins.
+# Contract: see reviewers/codex.sh.
+
+# shellcheck disable=SC2034 # read by round.sh and doctor
+REVIEWER_NAME=agy
+# shellcheck disable=SC2034
+REVIEWER_READONLY=policy
+# shellcheck disable=SC2034
+REVIEWER_MODEL="${REX_PAIR_AGY_MODEL:-}"
+# shellcheck disable=SC2034
+REVIEWER_EFFORT="${REX_PAIR_AGY_EFFORT:-}"
+REVIEWER_EFFORTS="low medium high xhigh max"
+
+AGY_SETTINGS='{"toolPermission":"request-review","enableTerminalSandbox":true,"allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","unsandboxed(*)"]}}'
+# The folders agy reads agent config from (rules, MCP servers, hooks, plugins, agents).
+AGY_CONFIG_DIRS=".agents .agent _agents _agent"
+
+reviewer_bin() { printf '%s' "${REX_PAIR_AGY_BIN:-agy}"; }
+
+# The user's own agy config, which every run loads: refuse while it can start code.
+agy_user_check() {
+  local c="$HOME/.gemini/config" f
+  if [ -s "$c/mcp_config.json" ] &&
+    [ "$(jq -r '(.mcpServers // {}) | length' "$c/mcp_config.json" 2>/dev/null || echo 1)" != 0 ]; then
+    die "agy would start the MCP servers in $c/mcp_config.json during reviews, and they run code. Remove them (agy mcp remove) or use another reviewer."
+  fi
+  [ ! -s "$c/hooks.json" ] ||
+    die "agy would run the hooks in $c/hooks.json during reviews. Remove them or use another reviewer."
+  f="$(find "$c/plugins" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)"
+  [ -z "$f" ] ||
+    die "agy would load your plugins ($c/plugins) during reviews, and they can run code. Uninstall them (agy plugin uninstall) or use another reviewer."
+  return 0
+}
+
+# A folder agy will read, and its parents up to its git root: refuse any agy config there.
+agy_folder_check() { # DIR WHAT
+  local d top name
+  d="$(cd -P "$1" 2>/dev/null && pwd -P)" || return 0
+  top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || top="$d"
+  top="$(cd -P "$top" 2>/dev/null && pwd -P)" || top="$d"
+  while :; do
+    for name in $AGY_CONFIG_DIRS .gemini/config.json; do
+      [ ! -e "$d/$name" ] && [ ! -L "$d/$name" ] ||
+        die "agy would load $d/$name from the $2, which can start code (MCP servers) and add instructions. Review this repo with another reviewer (codex or claude)."
+    done
+    [ "$d" = "$top" ] || [ "$d" = / ] && break
+    d="$(dirname "$d")"
+  done
+  return 0
+}
+
+reviewer_check() {
+  local bin h flag flags="--print --input-format --output-format --settings --sandbox --add-dir --conversation"
+  reviewer_opt_check REX_PAIR_AGY_MODEL "$REVIEWER_MODEL" model
+  # shellcheck disable=SC2086 # the list is a fixed literal
+  reviewer_opt_check REX_PAIR_AGY_EFFORT "$REVIEWER_EFFORT" effort $REVIEWER_EFFORTS
+  [ -n "$REVIEWER_MODEL" ] && flags="$flags --model"
+  [ -n "$REVIEWER_EFFORT" ] && flags="$flags --effort"
+  bin="$(reviewer_bin)"
+  command -v "$bin" >/dev/null 2>&1 || die "agy is not on PATH (or set REX_PAIR_AGY_BIN). Install the Antigravity CLI and run agy once to sign in."
+  h="$("$bin" --help 2>&1)"
+  for flag in $flags; do
+    case "$h" in *"$flag"*) ;; *) die "this agy has no '$flag'; update agy (agy update)." ;; esac
+  done
+  agy_user_check
+  # The repo a review reads (open sets it), so a fallback chain skips agy before the round.
+  [ -z "${REX_PAIR_REPO:-}" ] || agy_folder_check "$REX_PAIR_REPO" repo
+  return 0
+}
+
+# The prompt arrives on stdin and leaves as one stream-json input message: a fixed script,
+# with agy's argv passed through as "$@".
+agy_argv() { # REPO REVIEW_DIR [extra...]
+  local repo="$1" dir="$2"
+  shift 2
+  agy_folder_check "$repo" repo
+  agy_folder_check "$dir" "review folder"
+  # shellcheck disable=SC2016 # expanded by that sh
+  REVIEWER_ARGV=(sh -c 'jq -Rsc "{event: \"user\", message: {content: .}}" | exec "$@"' rex-pair-agy
+    "$(reviewer_bin)" -p= --input-format stream-json --output-format stream-json
+    --settings "$AGY_SETTINGS" --sandbox --add-dir "$dir")
+  [ -n "$REVIEWER_MODEL" ] && REVIEWER_ARGV+=(--model "$REVIEWER_MODEL")
+  [ -n "$REVIEWER_EFFORT" ] && REVIEWER_ARGV+=(--effort "$REVIEWER_EFFORT")
+  [ $# -gt 0 ] && REVIEWER_ARGV+=("$@")
+  return 0
+}
+
+reviewer_argv_new() { agy_argv "$2" "$3"; }                        # OUT REPO REVIEW_DIR
+reviewer_argv_resume() { agy_argv "$3" "$4" --conversation "$1"; } # SESSION OUT REPO REVIEW_DIR
+
+# Events are read line by line and non-JSON lines skipped.
+agy_events() { # EVENTS JQ-PROGRAM (run over the array of events)
+  jq -n -R -r "[inputs | fromjson? | select(type == \"object\")] as \$e | \$e | $2" "$1" 2>/dev/null
+}
+
+reviewer_session_id() {
+  # shellcheck disable=SC2016 # jq program
+  agy_events "$1" 'map(select(.event == "init") | .conversation_id // empty | strings | select(test("^[A-Za-z0-9-]{1,64}$"))) | last // empty'
+}
+
+# Only after a successful result: its response.
+reviewer_final_message() { # EVENTS OUT
+  local text
+  # shellcheck disable=SC2016 # $r is a jq variable
+  text="$(agy_events "$1" '(map(select(.event == "result")) | last | .result // {}) as $r
+    | if ($r.status // "") == "SUCCESS" then ($r.response // "" | tostring) else empty end')"
+  [ -n "$text" ] || return 0
+  printf '%s\n' "$text" >"$2"
+}
+
+reviewer_error() {
+  # shellcheck disable=SC2016 # $r is a jq variable
+  agy_events "$1" '(map(select(.event == "result")) | last | .result // null) as $r
+    | if $r != null and ($r.status // "") != "SUCCESS"
+      then ($r.error // "agy ended with an error (no message)" | tostring) else empty end'
+}
+
+reviewer_prompt_note() {
+  printf '%s' "you can read files but cannot write them or run commands, so you cannot run the tests; never claim a test result you did not see."
+}
+
+reviewer_view_filter() {
+  cat <<'JQ'
+if .event == "init" then "agy session " + (.conversation_id // "" | tostring)
+elif .event == "step_update" and .step_update.step_type == "tool" and .step_update.state == "ACTIVE" then
+  "[" + (.step_update.tool_name // "" | tostring) + "] "
+  + ((.step_update.tool_info.parameters // {}) | if type == "object" then ([.[] | strings] | first // "") else "" end | .[0:160])
+elif .event == "result" then (.result.response // .result.error // "" | tostring)
+else empty end
+JQ
+}

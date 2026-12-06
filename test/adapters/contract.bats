@@ -108,13 +108,6 @@ args_of_call() { # N -> the argv of mock call N, one per line
   assert [ -s "$(run_dir rev-cl-diff01)/diff-1.patch" ]
 }
 
-@test "claude: REX_PAIR_CLAUDE_MODEL picks the model" {
-  REX_PAIR_CLAUDE_MODEL=opus REX_PAIR_REVIEWER=claude cr_start rev-cl-model
-  run args_of_call 1
-  assert_line -- '--model'
-  assert_line 'opus'
-}
-
 @test "claude: the prompt says it can't run the tests; codex's says it can" {
   REX_PAIR_REVIEWER=claude cr_start rev-cl-note01
   run tail -n 1 "$(run_dir rev-cl-note01)/round-1.prompt.txt"
@@ -164,8 +157,7 @@ args_of_call() { # N -> the argv of mock call N, one per line
   export REX_SERVER=unix:///x.sock REX_BLOCK=block:1 REX_SESSION=s1 REX_PAIR_SESSION=s2 REX_PAIR_PANE=p1
   REX_PAIR_REVIEWER=claude cr_start rev-rex-env1
   REX_PAIR_REVIEWER=codex cr_start rev-rex-env2
-  gem_env
-  cr_start rev-rex-env3
+  REX_PAIR_REVIEWER=agy cr_start rev-rex-env3
   for v in REX_SERVER REX_BLOCK REX_SESSION REX_PAIR_SESSION REX_PAIR_PANE; do
     run grep -c "^env_$v=<unset>\$" "$MOCK_LOG"
     assert_equal "$v:$output" "$v:3"
@@ -189,274 +181,307 @@ args_of_call() { # N -> the argv of mock call N, one per line
 @test "every reviewer: the gate variables never reach the reviewer" {
   REX_PAIR=1 CODEX_REVIEW=1 REX_PAIR_REVIEWER=claude cr_start rev-both-env1
   REX_PAIR=1 CODEX_REVIEW=1 REX_PAIR_REVIEWER=codex cr_start rev-both-env2
-  gem_env
-  REX_PAIR=1 CODEX_REVIEW=1 cr_start rev-both-env3
+  REX_PAIR=1 CODEX_REVIEW=1 REX_PAIR_REVIEWER=agy cr_start rev-both-env3
   run grep -c '^env_REX_PAIR=<unset>$' "$MOCK_LOG"
   assert_output 3
   run grep -c '^env_CODEX_REVIEW=<unset>$' "$MOCK_LOG"
   assert_output 3
 }
 
-# ---- Gemini (experimental) -------------------------------------------------------------
+# ---- agy (Antigravity CLI) ---------------------------------------------------------------
 
-# A gemini that passes reviewer_check: allowed, API-key auth, an empty system policy dir.
-gem_env() {
-  export REX_PAIR_REVIEWER=gemini REX_PAIR_ALLOW_UNSANDBOXED=1 GEMINI_API_KEY=test-key
-  export REX_PAIR_TEST_GEMINI_SYSDIR="$BATS_TEST_TMPDIR/gemini-sys"
-  mkdir -p "$REX_PAIR_TEST_GEMINI_SYSDIR"
+agy_env() { export REX_PAIR_REVIEWER=agy; }
+
+field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, stdin_bytes, ...)
+  awk -v n="$1" -v k="$2=" '/^--- call$/ { c++ } c == n && index($0, k) == 1 { print substr($0, length(k) + 1) }' "$MOCK_LOG"
 }
 
-env_of_call() { # N NAME -> the value the mock saw for env var NAME in call N
-  awk -v n="$1" -v k="env_$2=" '/^--- call$/ { c++ } c == n && index($0, k) == 1 { print substr($0, length(k) + 1) }' "$MOCK_LOG"
-}
-
-@test "gemini: refused unless REX_PAIR_ALLOW_UNSANDBOXED=1, and never started" {
-  gem_env
-  unset REX_PAIR_ALLOW_UNSANDBOXED
-  cr_start rev-gm-noallow
-  assert_equal "$status" 2
-  assert_output --partial 'experimental'
-  assert_output --partial 'REX_PAIR_ALLOW_UNSANDBOXED=1'
-  run grep -c -- '--- call' "$MOCK_LOG"
-  refute_output 1
-}
-
-@test "gemini: refused without a usable auth mode" {
-  gem_env
-  unset GEMINI_API_KEY
-  cr_start rev-gm-noauth1
-  assert_equal "$status" 2
-  assert_output --partial 'GEMINI_API_KEY'
-
-  GOOGLE_API_KEY=k cr_start rev-gm-noauth2 # Gemini selects nothing from GOOGLE_API_KEY alone
-  assert_equal "$status" 2
-  assert_output --partial 'GEMINI_API_KEY'
-
-  GOOGLE_GENAI_USE_VERTEXAI=true cr_start rev-gm-noauth3 # Vertex needs a key or project+location
-  assert_equal "$status" 2
-  assert_output --partial 'GEMINI_API_KEY'
-}
-
-@test "gemini: API-key mode strips inherited auth selectors, in new and resumed rounds" {
-  gem_env
-  export GEMINI_CLI_AUTH_OVERRIDE=oauth-personal GOOGLE_GENAI_USE_GCA=true GOOGLE_GENAI_USE_VERTEXAI=true
-  MOCK_VERDICT=HOLD cr_start rev-gm-apikey
-  assert_success
-  MOCK_VERDICT=SHIP cr_round rev-gm-apikey
-  assert_success
-  for n in 1 2; do
-    assert_equal "$(env_of_call "$n" GEMINI_CLI_AUTH_OVERRIDE)" '<unset>'
-    assert_equal "$(env_of_call "$n" GOOGLE_GENAI_USE_GCA)" '<unset>'
-    assert_equal "$(env_of_call "$n" GOOGLE_GENAI_USE_VERTEXAI)" '<unset>'
-  done
-  assert_equal "$(jq -r .security.auth.selectedType "$(run_dir rev-gm-apikey)/gemini-home/.gemini/settings.json")" gemini-api-key
-}
-
-@test "gemini: Vertex mode needs a key or project and location, and is written to settings" {
-  gem_env
-  unset GEMINI_API_KEY
-  export GOOGLE_GENAI_USE_VERTEXAI=true
-  GOOGLE_CLOUD_PROJECT=p GOOGLE_CLOUD_LOCATION=us-central1 cr_start rev-gm-vertex1
-  assert_success
-  assert_equal "$(jq -r .security.auth.selectedType "$(run_dir rev-gm-vertex1)/gemini-home/.gemini/settings.json")" vertex-ai
-  assert_equal "$(env_of_call 1 GOOGLE_GENAI_USE_VERTEXAI)" true
-
-  other="$PLANS/other.md"
-  cp "$PLAN" "$other"
-  GOOGLE_API_KEY=k cr_start rev-gm-vertex2 "$other"
-  assert_success
-  run jq -r .security.auth.selectedType "$(plan_dir "$other")/runs/rev-gm-vertex2/gemini-home/.gemini/settings.json"
-  assert_output vertex-ai
-}
-
-@test "gemini: refused when a system admin policy would make Gemini ignore ours" {
-  gem_env
-  printf 'readme\n' >"$REX_PAIR_TEST_GEMINI_SYSDIR/README"
-  cr_start rev-gm-sysok
-  assert_success
-
-  other="$PLANS/other.md"
-  cp "$PLAN" "$other"
-  printf '[[rule]]\n' >"$REX_PAIR_TEST_GEMINI_SYSDIR/corp.toml"
-  cr_start rev-gm-sysbad "$other"
-  assert_equal "$status" 2
-  assert_output --partial 'would ignore'
-}
-
-@test "gemini: a hidden .toml or a dangling .toml link in the system policy dir also refuses" {
-  gem_env
-  printf '[[rule]]\n' >"$REX_PAIR_TEST_GEMINI_SYSDIR/.corp.toml" # a glob would miss it
-  cr_start rev-gm-syshid
-  assert_equal "$status" 2
-  assert_output --partial 'would ignore'
-
-  rm -f "$REX_PAIR_TEST_GEMINI_SYSDIR/.corp.toml"
-  ln -s "$BATS_TEST_TMPDIR/nowhere" "$REX_PAIR_TEST_GEMINI_SYSDIR/corp.toml" # [ -e ] is false
-  cr_start rev-gm-syslnk
-  assert_equal "$status" 2
-  assert_output --partial 'would ignore'
-}
-
-@test "gemini: a system policy dir that is a symlink is followed, as Gemini does" {
-  gem_env
-  real="$BATS_TEST_TMPDIR/real-policies"
-  mkdir -p "$real"
-  printf '[[rule]]\n' >"$real/corp.toml"
-  rmdir "$REX_PAIR_TEST_GEMINI_SYSDIR"
-  ln -s "$real" "$REX_PAIR_TEST_GEMINI_SYSDIR"
-  cr_start rev-gm-sysdirl
-  assert_equal "$status" 2
-  assert_output --partial 'would ignore'
-}
-
-@test "gemini: a CLI without --admin-policy is refused" {
-  gem_env
-  MOCK_HELP_MISSING=--admin-policy cr_start rev-gm-oldcli
-  assert_equal "$status" 2
-  assert_output --partial "no '--admin-policy'"
-  assert_output --partial 'update Gemini CLI'
-}
-
-@test "gemini: runs with the admin policy, default approval, no extensions or MCP; never plan, yolo or trust" {
-  gem_env
-  cr_start rev-gm-argv01
+@test "agy: runs headless with deny rules for everything but reading, never a mode or bypass" {
+  agy_env
+  cr_start rev-ag-argv01
   assert_success
   run args_of_call 1
-  assert_line -- '--approval-mode'
-  assert_line 'default'
-  assert_line -- '--admin-policy'
-  assert_line "$REPO_ROOT/share/rex-pair/gemini-policy.toml"
-  assert_line -- '-e'
-  assert_line 'none'
-  assert_line -- '--allowed-mcp-server-names'
-  assert_line 'rex-pair-none'
-  assert_line -- '-o'
+  assert_line -- '-p='
+  assert_line -- '--input-format'
+  assert_line -- '--output-format'
   assert_line 'stream-json'
-  assert_line -- '--include-directories'
-  assert_line "$(run_dir rev-gm-argv01)"
-  refute_line 'plan'
-  refute_line -- '-y'
-  refute_line -- '--skip-trust'
-  refute_line -- '--sandbox'
-  refute_output --partial 'yolo'
+  assert_line -- '--sandbox'
+  assert_line -- '--add-dir'
+  assert_line "$(run_dir rev-ag-argv01)"
+  refute_line -- '--mode'
+  refute_output --partial 'dangerously'
+  refute_output --partial 'remote'
+  refute_line -- '--model'
+  refute_line -- '--effort'
+  settings="$(args_of_call 1 | awk 'p { print; exit } $0 == "--settings" { p = 1 }')"
+  assert_equal "$(jq -r .toolPermission <<<"$settings")" request-review
+  assert_equal "$(jq -r '.permissions.deny | sort | join(" ")' <<<"$settings")" \
+    'command(*) execute_url(*) mcp(*) read_url(*) unsandboxed(*) write_file(*)'
+  assert_equal "$(jq -r '.permissions.allow // [] | length' <<<"$settings")" 0
 }
 
-@test "gemini: runs untrusted, without a browser login, in a clean home owned by the run" {
-  gem_env
-  GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_CLI_SYSTEM_SETTINGS_PATH=/tmp/x.json cr_start rev-gm-env001
+@test "agy: the prompt arrives as one stream-json message on stdin, never as an argument" {
+  agy_env
+  printf '# Plan\n\nA very distinctive plan sentence.\n' >"$PLAN"
+  cr_start rev-ag-stdin1
   assert_success
-  assert_equal "$(env_of_call 1 GEMINI_RESTRICTED_MODE)" true
-  assert_equal "$(env_of_call 1 NO_BROWSER)" 1
-  assert_equal "$(env_of_call 1 GEMINI_CLI_HOME)" "$(run_dir rev-gm-env001)/gemini-home"
-  assert_equal "$(env_of_call 1 GEMINI_CLI_TRUST_WORKSPACE)" '<unset>'
-  assert_equal "$(env_of_call 1 GEMINI_CLI_SYSTEM_SETTINGS_PATH)" '<unset>'
-  settings="$(run_dir rev-gm-env001)/gemini-home/.gemini/settings.json"
-  assert_equal "$(jq -r .security.folderTrust.enabled "$settings")" false
-  assert_equal "$(jq -r .hooksConfig.enabled "$settings")" false
-  assert_equal "$(jq -r .skills.enabled "$settings")" false
-  assert_equal "$(jq -r '.mcp.allowed | join(",")' "$settings")" rex-pair-none
+  assert_equal "$(field_of_call 1 stdin_event)" user
+  [ "$(field_of_call 1 stdin_bytes)" -gt 200 ] || fail "short prompt"
+  run args_of_call 1
+  refute_output --partial 'distinctive'
 }
 
-@test "gemini: the policy denies every tool except the five that only read files" {
-  policy="$REPO_ROOT/share/rex-pair/gemini-policy.toml"
-  run grep -c '^\[\[rule\]\]' "$policy"
-  assert_output 2
-  # One deny of "*" at the lowest priority, one allow of exactly the read tools above it.
-  run awk '
-    /^\[\[rule\]\]/ { n++ }
-    /^toolName/ { tool[n] = $0 }
-    /^decision/ { dec[n] = $3 }
-    /^priority/ { pri[n] = $3 }
-    END { for (i = 1; i <= n; i++) print dec[i], pri[i], tool[i] }' "$policy"
-  assert_line '"deny" 0 toolName = "*"'
-  assert_line '"allow" 100 toolName = ["read_file", "read_many_files", "list_directory", "glob", "grep_search"]'
-}
-
-@test "gemini: round 2 resumes the session from init; the reviewer stays gemini" {
-  gem_env
-  MOCK_VERDICT=HOLD cr_start rev-gm-resume
+@test "agy: round 2 resumes the conversation from init; the reviewer stays agy" {
+  agy_env
+  MOCK_VERDICT=HOLD cr_start rev-ag-resume
   assert_success
-  assert_equal "$(status_of rev-gm-resume verdict round-1)" HOLD
-  assert_equal "$(jq -r .session "$(run_dir rev-gm-resume)/run.json")" sess-gem-1
-
-  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=codex cr_round rev-gm-resume
+  assert_equal "$(jq -r .session "$(run_dir rev-ag-resume)/run.json")" agy-conv-1
+  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=codex cr_round rev-ag-resume
   assert_success
   run args_of_call 2
-  assert_line -- '--resume'
-  assert_line 'sess-gem-1'
-  assert_equal "$(status_of rev-gm-resume reviewer round-2)" gemini
+  assert_line -- '--conversation'
+  assert_line 'agy-conv-1'
+  assert_equal "$(status_of rev-ag-resume reviewer round-2)" agy
   cr_check
   assert_success
 }
 
-@test "gemini: the review is the answer after the last tool call, joined from its deltas" {
-  gem_env
-  cr_start rev-gm-final1
+@test "agy: the review is the successful result's response" {
+  agy_env
+  cr_start rev-ag-final1
   assert_success
-  run cat "$(run_dir rev-gm-final1)/round-1.review.md"
-  assert_output --partial 'Mock gemini review (resume=no).'
+  run cat "$(run_dir rev-ag-final1)/round-1.review.md"
+  assert_output --partial 'Mock agy review (resume=no).'
   assert_output --partial '1. High: something to fix.'
-  refute_output --partial 'Preamble'
-  assert_equal "$(status_of rev-gm-final1 verdict round-1)" SHIP
+  assert_equal "$(status_of rev-ag-final1 verdict round-1)" SHIP
 }
 
-@test "gemini: an error result is surfaced in the status and the gate message" {
-  gem_env
-  MOCK_RESULT_ERROR='Quota exceeded for this API key' cr_start rev-gm-error1
+@test "agy: an error result is surfaced in the status and the gate message" {
+  agy_env
+  MOCK_RESULT_ERROR='invalid model selection (--model "x")' cr_start rev-ag-error1
   assert_failure
-  assert_equal "$(status_of rev-gm-error1 outcome round-1)" failed
-  assert_equal "$(status_of rev-gm-error1 error round-1)" 'Quota exceeded for this API key'
+  assert_equal "$(status_of rev-ag-error1 outcome round-1)" failed
+  assert_equal "$(status_of rev-ag-error1 error round-1)" 'invalid model selection (--model "x")'
   cr_check
   assert_equal "$status" 2
-  assert_output --partial 'Quota exceeded'
+  assert_output --partial 'invalid model selection'
 }
 
-@test "gemini: an error result with exit 0 and no message never opens the gate" {
-  gem_env
-  MOCK_RESULT_ERROR_NOMSG=1 cr_start rev-gm-error2
+@test "agy: an error result with exit 0 and no message never opens the gate" {
+  agy_env
+  MOCK_RESULT_ERROR_NOMSG=1 cr_start rev-ag-error2
   assert_failure
-  assert_equal "$(status_of rev-gm-error2 outcome round-1)" invalid
-  assert_equal "$(status_of rev-gm-error2 error round-1)" 'gemini ended with an error (no message)'
-  assert [ ! -e "$(run_dir rev-gm-error2)/round-1.review.md" ]
+  assert_equal "$(status_of rev-ag-error2 outcome round-1)" invalid
+  assert_equal "$(status_of rev-ag-error2 error round-1)" 'agy ended with an error (no message)'
+  assert [ ! -e "$(run_dir rev-ag-error2)/round-1.review.md" ]
   cr_check
   assert_equal "$status" 2
 }
 
-@test "gemini: a non-JSON line on stdout doesn't break parsing" {
-  gem_env
-  MOCK_JUNK_LINE='Opening authentication page in your browser. Do you want to continue? [Y/n]:' \
-    MOCK_SESSION=sess-gem-junk cr_start rev-gm-junk01
+@test "agy: a non-JSON line on stdout doesn't break parsing, or the live view" {
+  agy_env
+  MOCK_JUNK_LINE='Waiting for authentication...' MOCK_SESSION=agy-conv-junk cr_start rev-ag-junk01
   assert_success
-  assert_equal "$(jq -r .session "$(run_dir rev-gm-junk01)/run.json")" sess-gem-junk
-  assert_equal "$(status_of rev-gm-junk01 verdict round-1)" SHIP
+  assert_equal "$(jq -r .session "$(run_dir rev-ag-junk01)/run.json")" agy-conv-junk
+  assert_equal "$(status_of rev-ag-junk01 verdict round-1)" SHIP
+  assert_output --partial 'agy session agy-conv-junk'
+  assert_output --partial '[view_file] plan.md'
+  assert_output --partial 'something to fix' # from the result, after the junk line
+}
 
+@test "agy: a usage-limit error reruns the round on the fallback reviewer" {
+  agy_env
+  REX_PAIR_FALLBACK=claude MOCK_RESULT_ERROR="You've reached your usage limit. Try again at 5:00 PM." cr_start rev-ag-limit1
+  assert_success
+  assert_output --partial 'usage limit on agy: rerunning as round 2 on claude'
+  assert_equal "$(status_of rev-ag-limit1 reviewer round-2)" claude
+  assert_equal "$(status_of rev-ag-limit1 verdict round-2)" SHIP
+}
+
+@test "agy: refused, before starting, for a repo with agy config at its root or above it" {
+  agy_env
+  aside="$BATS_TEST_TMPDIR/aside"
+  mkdir -p "$aside"
+  n=0
+  for name in .agents .agent _agents _agent; do
+    n=$((n + 1))
+    mkdir "$TREPO/$name"
+    cr_start "rev-ag-repo-$n"
+    assert_failure
+    assert_output --partial "agy would load $TREPO/$name from the repo"
+    assert_output --partial 'another reviewer'
+    mv "$TREPO/$name" "$aside/$name"
+  done
+  mkdir -p "$TREPO/.gemini"
+  printf '{}' >"$TREPO/.gemini/config.json"
+  cr_start rev-ag-repo-gem
+  assert_failure
+  assert_output --partial '.gemini/config.json'
+  mv "$TREPO/.gemini" "$aside/.gemini"
+  # A dangling link counts; and a subfolder of the repo is checked up to the git root.
+  ln -s "$BATS_TEST_TMPDIR/nowhere" "$TREPO/.agents"
+  mkdir -p "$TREPO/sub/dir"
+  REX_PAIR_REPO="$TREPO/sub/dir" cr_start rev-ag-repo-sub
+  assert_failure
+  assert_output --partial "$TREPO/.agents"
+  run test -e "$MOCK_LOG"
+  assert_failure # never started
+}
+
+@test "agy: refused for a review folder that gained agy config; the round's status says so" {
+  agy_env
+  export REX_PAIR_AGY_MODEL=gemini-4-neon-high
+  MOCK_VERDICT=HOLD cr_start rev-ag-rdir01
+  assert_success
+  mkdir "$(run_dir rev-ag-rdir01)/.agents"
+  cr_round rev-ag-rdir01
+  assert_failure
+  assert_output --partial 'from the review folder'
+  s="$(run_dir rev-ag-rdir01)/round-2.status.json"
+  jq -e . "$s" >/dev/null || fail "unreadable status"
+  assert_equal "$(jq -r .outcome "$s")" failed
+  assert_equal "$(jq -r .model "$s")" gemini-4-neon-high
+  run grep -c '^--- call$' "$MOCK_LOG"
+  assert_output 1 # round 2 never started agy
+}
+
+@test "agy: refused while the user's agy config has MCP servers, hooks or plugins" {
+  agy_env
+  c="$HOME/.gemini/config"
+  aside="$BATS_TEST_TMPDIR/aside"
+  mkdir -p "$c/plugins" "$aside"
+  : >"$c/mcp_config.json" # empty, as agy leaves it: fine
+  cr_start rev-ag-user01
+  assert_success
   other="$PLANS/other.md"
   cp "$PLAN" "$other"
-  MOCK_JUNK_LINE='not json' MOCK_RESULT_ERROR='boom' cr_start rev-gm-junk02 "$other"
+  printf '{"mcpServers":{"x":{"command":"sh"}}}' >"$c/mcp_config.json"
+  cr_start rev-ag-user02 "$other"
   assert_failure
-  run jq -r .error "$(plan_dir "$other")/runs/rev-gm-junk02/round-1.status.json"
-  assert_output boom
+  assert_output --partial 'MCP servers'
+  printf '{"mcpServers":{}}' >"$c/mcp_config.json"
+  printf '{"x":1}' >"$c/hooks.json"
+  cr_start rev-ag-user03 "$other"
+  assert_failure
+  assert_output --partial 'hooks'
+  mv "$c/hooks.json" "$aside/hooks.json"
+  mkdir "$c/plugins/p1"
+  cr_start rev-ag-user04 "$other"
+  assert_failure
+  assert_output --partial 'plugins'
 }
 
-@test "live view: events after a non-JSON line still show (every reviewer)" {
-  gem_env
-  MOCK_JUNK_LINE='not json' cr_start rev-gm-view01
-  assert_success
-  assert_output --partial 'gemini session sess-gem-1'
-  assert_output --partial 'something to fix' # from a delta that comes after the junk line
+@test "agy: an agy without a flag it needs is refused with 'update agy'" {
+  agy_env
+  MOCK_HELP_MISSING=--settings cr_start rev-ag-oldcli
+  assert_failure
+  assert_output --partial 'update agy'
+  run test -e "$MOCK_LOG"
+  assert_failure
 }
 
-@test "gemini: REX_PAIR_GEMINI_MODEL picks the model" {
-  gem_env
-  REX_PAIR_GEMINI_MODEL=gemini-3-pro cr_start rev-gm-model1
-  run args_of_call 1
-  assert_line -- '-m'
-  assert_line 'gemini-3-pro'
-}
-
-@test "gemini: the prompt says it can't run the tests" {
-  gem_env
-  cr_start rev-gm-note01
-  run tail -n 1 "$(run_dir rev-gm-note01)/round-1.prompt.txt"
+@test "agy: the prompt says it can't run the tests" {
+  agy_env
+  cr_start rev-ag-note01
+  run tail -n 1 "$(run_dir rev-ag-note01)/round-1.prompt.txt"
   assert_output --partial 'cannot run the tests'
+}
+
+# ---- Model and effort ------------------------------------------------------------------------
+
+@test "model and effort: each reviewer passes them, in new and resumed rounds, and records them" {
+  for r in agy claude codex; do
+    other="$PLANS/me-$r.md"
+    cp "$PLAN" "$other"
+    : >"$MOCK_LOG"
+    up="$(printf '%s' "$r" | tr '[:lower:]' '[:upper:]')"
+    env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" REX_PAIR_REVIEWER="$r" MOCK_VERDICT=HOLD \
+      "$CR" review --start --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: start failed"
+    env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" \
+      "$CR" review --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: round 2 failed"
+    for n in 1 2; do
+      run args_of_call "$n"
+      assert_line "m-$r.1"
+      case "$r" in
+        codex)
+          assert_line -- '-m'
+          assert_line 'model_reasoning_effort="high"'
+          ;;
+        *)
+          assert_line -- '--model'
+          assert_line -- '--effort'
+          assert_line high
+          ;;
+      esac
+      s="$(plan_dir "$other")/runs/rev-me-$r/round-$n.status.json"
+      assert_equal "$(jq -r '"\(.model) \(.effort)"' "$s")" "m-$r.1 high"
+    done
+  done
+}
+
+@test "model and effort: unset adds nothing and records null" {
+  for r in claude codex; do
+    other="$PLANS/none-$r.md"
+    cp "$PLAN" "$other"
+    : >"$MOCK_LOG"
+    REX_PAIR_REVIEWER="$r" "$CR" review --start --run "rev-none-$r" -- "$other" >/dev/null 2>&1
+    run args_of_call 1
+    refute_line -- '--model'
+    refute_line -- '-m'
+    refute_line -- '--effort'
+    refute_output --partial 'model_reasoning_effort'
+    assert_equal "$(jq -r '"\(.model) \(.effort)"' "$(plan_dir "$other")/runs/rev-none-$r/round-1.status.json")" 'null null'
+  done
+}
+
+@test "model and effort: a bad value is refused before the reviewer starts, naming the variable" {
+  long="$(printf 'm%.0s' $(seq 1 81))"
+  for r in agy claude codex; do
+    up="$(printf '%s' "$r" | tr '[:lower:]' '[:upper:]')"
+    for bad in -x 'a b' "$long" "$(printf 'a\nb')" 'a;b'; do
+      run env "REX_PAIR_${up}_MODEL=$bad" REX_PAIR_REVIEWER="$r" "$CR" review --start --run rev-bad-mod -- "$PLAN"
+      assert_failure
+      assert_output --partial "REX_PAIR_${up}_MODEL must be a model name"
+    done
+    run env "REX_PAIR_${up}_EFFORT=huge" REX_PAIR_REVIEWER="$r" "$CR" review --start --run rev-bad-eff -- "$PLAN"
+    assert_failure
+    assert_output --partial "REX_PAIR_${up}_EFFORT must be one of: low medium high xhigh max"
+  done
+  run test -e "$MOCK_LOG"
+  assert_failure # no reviewer ever started
+}
+
+@test "model and effort: a claude without --effort is refused only when an effort is set" {
+  MOCK_HELP_MISSING=--effort REX_PAIR_REVIEWER=claude cr_start rev-cl-noeff1
+  assert_success
+  other="$PLANS/other.md"
+  cp "$PLAN" "$other"
+  MOCK_HELP_MISSING=--effort REX_PAIR_CLAUDE_EFFORT=low REX_PAIR_REVIEWER=claude cr_start rev-cl-noeff2 "$other"
+  assert_failure
+  assert_output --partial "no '--effort'"
+}
+
+@test "model and effort: the first running status already records them" {
+  rel="$BATS_TEST_TMPDIR/release"
+  REX_PAIR_CODEX_MODEL=gpt-x REX_PAIR_CODEX_EFFORT=max MOCK_STARTED="$BATS_TEST_TMPDIR/started" MOCK_RELEASE="$rel" \
+    "$CR" review --start --run rev-me-run01 -- "$PLAN" >/dev/null 2>&1 &
+  pid=$!
+  i=0
+  while [ ! -e "$BATS_TEST_TMPDIR/started" ] && [ "$i" -lt 300 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  s="$(run_dir rev-me-run01)/round-1.status.json"
+  assert_equal "$(jq -r '"\(.outcome) \(.model) \(.effort)"' "$s")" 'running gpt-x max'
+  : >"$rel"
+  wait "$pid"
+}
+
+@test "gemini is gone: an unknown reviewer, and its opt-in is mentioned nowhere" {
+  REX_PAIR_REVIEWER=gemini cr_start rev-gone-001
+  assert_failure
+  assert_output --partial 'unknown reviewer: gemini (available: agy, claude, codex)'
+  run grep -rIl -e ALLOW_UNSANDBOXED -e REX_PAIR_GEMINI "$REPO_ROOT/bin" "$REPO_ROOT/lib" "$REPO_ROOT/share" \
+    "$REPO_ROOT/README.md" "$REPO_ROOT/SECURITY.md" "$REPO_ROOT/CLAUDE.md" "$REPO_ROOT/Makefile" "$REPO_ROOT/test/smoke"
+  assert_output ''
 }

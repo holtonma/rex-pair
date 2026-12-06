@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The `agy` reviewer: Google's Antigravity CLI, signed in with your Google account
+  (`--reviewer agy`, `REX_PAIR_REVIEWER=agy`). It runs headless with deny rules, for that run
+  only, on every action but reading, which win over your own agy settings. It refuses a repo
+  with its own agy config (`.agents/` and similar), because agy would start an MCP server
+  listed there, and refuses while your own agy config has MCP servers, hooks or plugins.
+  It can't run tests. ([#31](https://github.com/holtonma/rex-pair/issues/31))
+- Model and effort for every reviewer: `REX_PAIR_AGY_MODEL`, `REX_PAIR_CODEX_MODEL`,
+  `REX_PAIR_CLAUDE_MODEL`, and `REX_PAIR_<REVIEWER>_EFFORT` (`low` to `max`). They are
+  checked before a round starts, `open` passes them on to the review pane, and each round's
+  status and `rex-pair summary` record the model and effort it used.
+  ([#31](https://github.com/holtonma/rex-pair/issues/31))
 - `rex-pair summary [--run RUN] [--json] -- PLAN`: a review's history as Markdown, ready for a
   PR description: the base commit, the reviewer and any switch, each round and audit with its
   result and finding count, and each finding's headline (printed only as inline code, since
@@ -51,6 +62,11 @@ All notable changes to this project are documented here. The format follows
   with the review history. In Rex, the review pane also reports working, done or error
   through Rex's program status (OSC 7501); `REX_PAIR_PROGRAM_STATUS` controls it.
   ([#20](https://github.com/holtonma/rex-pair/issues/20))
+
+### Removed
+- The experimental `gemini` reviewer and `REX_PAIR_ALLOW_UNSANDBOXED`. Gemini CLI now refuses
+  personal Google sign-ins and points to Antigravity, so `agy` replaces it.
+  ([#15](https://github.com/holtonma/rex-pair/issues/15))
 
 ### Changed
 - The finding count in the banner, the notification and the status line now also counts

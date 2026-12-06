@@ -30,8 +30,8 @@ setup() {
   assert_success
   assert_output --partial 'All good'
   refute_output --partial 'FAIL'
-  # gemini is experimental: refused (a warning only) until REX_PAIR_ALLOW_UNSANDBOXED=1
-  assert_line --partial 'warn  reviewer gemini: the gemini reviewer is experimental'
+  assert_line --partial 'ok    reviewer agy (read-only by policy)'
+  refute_output --partial 'gemini'
 }
 
 @test "doctor: a hook installed by another rex-pair (other path) is reported" {
@@ -57,7 +57,7 @@ setup() {
   run "$CR" doctor
   assert_success
   assert_line --partial 'warn  reviewer claude'
-  export REX_PAIR_CODEX_BIN=/nonexistent/codex
+  export REX_PAIR_CODEX_BIN=/nonexistent/codex REX_PAIR_AGY_BIN=/nonexistent/agy
   run "$CR" doctor
   assert_failure
   assert_line --partial 'FAIL  no reviewer CLI works'
