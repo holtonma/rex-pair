@@ -4,7 +4,7 @@
 # Works with bash 3.2 (macOS) and later, and on Linux. Needs jq and shasum or sha256sum.
 set -u
 
-REX_PAIR_VERSION=0.2.0
+REX_PAIR_VERSION=0.3.0-dev
 
 # ---- Where am I ------------------------------------------------------------------------
 # REX_PAIR_SELF is how this command was reached (kept as-is, so a ~/.local/bin link stays
