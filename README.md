@@ -209,7 +209,7 @@ printf '%s' "$input" | rex-pair statusline
 |---|---|---|---|
 | `codex` (default) | OS sandbox: it can write only to a scratch folder made for each round and deleted after it | yes, from that folder | yes |
 | `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
-| `agy` | agy permission rules for that run only: everything but reading denied; refused on a repo with its own agy config | no | yes |
+| `agy` | agy permission rules for that run only: everything but reading denied; refused on a repo with agy config beyond skill text | no | yes |
 
 Set a default with `REX_PAIR_REVIEWER=claude` (to set it, with a fallback order, for every
 session, see "Set your reviewer order once" below). It picks the reviewer when a review
@@ -267,9 +267,10 @@ export REX_PAIR_AGY_MODEL="${REX_PAIR_AGY_MODEL:-gemini-4-neon-high}"
 ```
 
 **agy** (Google's Antigravity CLI) runs with your own agy login. A run denies every action
-but reading, whatever your agy settings allow. It refuses a repo that has its own agy
-config (`.agents/` and similar), because agy would start any MCP server listed there, and
-it refuses while your own agy config has MCP servers, hooks or plugins. See
+but reading, whatever your agy settings allow. A repo's `.agents/skills` (agent skills,
+such as openspec's) is fine. Anything else in a repo's agy config folder (`.agents/` and
+similar) refuses the review, because agy would start an MCP server listed there; the message
+names the file. It also refuses while your own agy config has MCP servers, hooks or plugins. See
 [SECURITY.md](SECURITY.md).
 
 ## Configuration

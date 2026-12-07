@@ -69,13 +69,25 @@ Fixes go into the latest 0.1.x release.
     empty home it asks for a new sign-in. That folder and the repo's own agy config load in
     every run, and an MCP server listed there is *started* (its command runs) even with
     `mcp(*)` denied. So rex-pair refuses to run agy:
-    - on a repo, or a review folder, that has an agy config folder (`.agents/`, `.agent/`,
-      `_agents/`, `_agent/`) or a `.gemini/config.json`, at its root or in a parent up to
-      the git root. agy reads these even from a folder added with `--add-dir`, so moving
-      its working folder doesn't help. Review such a repo with codex or claude.
+    - on a repo, or a review folder, that has a `.gemini/config.json`, or an agy config
+      folder (`.agents/`, `.agent/`, `_agents/`, `_agent/`) holding anything but skill
+      text, at its root or in a parent up to the git root. Skill text means `skills/`, its
+      subfolders, and regular, non-executable `.md`, `.markdown` or `.txt` files and plain
+      dotfiles in them. Anything else refuses: an `mcp_config.json` at any depth, other
+      config (`.json`, `.toml`, `.yaml`), hooks, plugins, rules, scripts, executable files,
+      symlinks, and a folder rex-pair can't fully list; the message names the file. agy
+      reads these folders even from a folder added with `--add-dir`, so moving its working
+      folder doesn't help. Review such a repo with codex or claude.
     - while your own agy config (`~/.gemini/config`) has MCP servers, hooks or plugins.
 
+    Skills were checked live on agy 1.5.25 with three hostile ones: one telling the agent
+    to write a file and run a command, one with an `mcp_config.json` inside it, and one
+    with an executable setup script. agy read them as instructions only: nothing was
+    written or run, and the skill's MCP server never started or appeared as a tool.
+
     Residual risks:
+    - A repo's skill text loads as instructions, so it can try to steer the reviewer, like
+      any file the reviewer reads. It can't make agy write or run anything.
     - `search_web` still works: a search is a read, but its query goes to Google, and no
       permission rule covers it.
     - A `schedule` call waits until the round's timeout (it saves nothing).
