@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Added
 - A fallback chain: `REX_PAIR_FALLBACK` (and `open --greenlight --fallback`) take an ordered
   list, like `codex,claude`. A round that hits a usage limit is rerun on the first reviewer
@@ -173,5 +175,6 @@ The first release. rex-pair grew out of `codex-review` v5, the script from the
   - the live review view no longer stops at a non-JSON line;
   - help text no longer depends on the script's own line numbers.
 
-[Unreleased]: https://github.com/holtonma/rex-pair/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/holtonma/rex-pair/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/holtonma/rex-pair/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/holtonma/rex-pair/releases/tag/v0.1.0
