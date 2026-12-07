@@ -306,9 +306,10 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   for name in .agents .agent _agents _agent; do
     n=$((n + 1))
     mkdir "$TREPO/$name"
+    printf '{}' >"$TREPO/$name/mcp_config.json"
     cr_start "rev-ag-repo-$n"
     assert_failure
-    assert_output --partial "agy would load $TREPO/$name from the repo"
+    assert_output --partial "agy would load $TREPO/$name/mcp_config.json from the repo"
     assert_output --partial 'another reviewer'
     mv "$TREPO/$name" "$aside/$name"
   done
@@ -328,12 +329,136 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   assert_failure # never started
 }
 
+# A skills-only agy config folder, like openspec's, under DIR/NAME.
+skills_layout() { # DIR NAME
+  mkdir -p "$1/$2/skills/a/references" "$1/$2/skills/b"
+  printf -- '---\nname: a\n---\nDo a.\n' >"$1/$2/skills/a/SKILL.md"
+  printf 'notes\n' >"$1/$2/skills/a/references/x.md"
+  printf 'more\n' >"$1/$2/skills/b/notes.txt"
+  printf 'claude codex\n' >"$1/$2/skills/.openspec-target"
+}
+
+@test "agy: a repo whose agy config folder holds only skill text is reviewed" {
+  agy_env
+  aside="$BATS_TEST_TMPDIR/aside"
+  mkdir -p "$aside"
+  n=0
+  for name in .agents .agent _agents _agent; do
+    n=$((n + 1))
+    skills_layout "$TREPO" "$name"
+    MOCK_VERDICT=HOLD cr_start "rev-ag-skill-$n"
+    assert_success
+    assert_equal "$(status_of "rev-ag-skill-$n" verdict round-1)" HOLD
+    mv "$TREPO/$name" "$aside/$name"
+  done
+  mkdir "$TREPO/.agents" # empty: nothing can load
+  MOCK_VERDICT=HOLD cr_start rev-ag-skill-empty
+  assert_success
+}
+
+@test "agy: anything but skill text in an agy config folder refuses, naming it, before agy starts" {
+  agy_env
+  local n=0 bad
+  try_bad() { # SETUP-DESCRIPTION EXPECTED-PATH
+    n=$((n + 1))
+    cr_start "rev-ag-bad-$n"
+    assert_failure
+    assert_output --partial "agy would load $2 from the repo"
+    assert_output --partial 'only skill text files'
+    rm -rf "$TREPO/.agents"
+    skills_layout "$TREPO" .agents
+  }
+  skills_layout "$TREPO" .agents
+  printf '{}' >"$TREPO/.agents/mcp_config.json"
+  try_bad root-mcp "$TREPO/.agents/mcp_config.json"
+  printf '{}' >"$TREPO/.agents/skills/a/mcp_config.json"
+  try_bad skill-mcp "$TREPO/.agents/skills/a/mcp_config.json"
+  chmod +x "$TREPO/.agents/skills/a/SKILL.md"
+  try_bad exec-md "$TREPO/.agents/skills/a/SKILL.md"
+  printf 'touch x\n' >"$TREPO/.agents/skills/a/setup.sh"
+  try_bad script "$TREPO/.agents/skills/a/setup.sh"
+  ln -s "$TREPO/.agents/skills/a/SKILL.md" "$TREPO/.agents/skills/b/link.md"
+  try_bad file-link "$TREPO/.agents/skills/b/link.md"
+  printf '{}' >"$TREPO/.agents/hooks.json"
+  try_bad hooks "$TREPO/.agents/hooks.json"
+  mkdir "$TREPO/.agents/rules"
+  printf 'x\n' >"$TREPO/.agents/rules/x.md"
+  try_bad rules "$TREPO/.agents/rules"
+  mv "$TREPO/.agents/skills" "$BATS_TEST_TMPDIR/real-skills"
+  ln -s "$BATS_TEST_TMPDIR/real-skills" "$TREPO/.agents/skills"
+  try_bad skills-link "$TREPO/.agents/skills"
+  # The folder itself a symlink, to a skills-only folder, or dangling.
+  mv "$TREPO/.agents" "$BATS_TEST_TMPDIR/real-agents"
+  ln -s "$BATS_TEST_TMPDIR/real-agents" "$TREPO/.agents"
+  try_bad dir-link "$TREPO/.agents"
+  rm -rf "$TREPO/.agents"
+  ln -s "$BATS_TEST_TMPDIR/nowhere" "$TREPO/.agents"
+  try_bad dangling "$TREPO/.agents"
+  run test -e "$MOCK_LOG"
+  assert_failure # agy never started
+}
+
+@test "agy: an agy config folder that can't be fully read refuses, with only rex-pair's message" {
+  [ "$(id -u)" != 0 ] || skip "root can read everything"
+  agy_env
+  skills_layout "$TREPO" .agents
+  chmod 000 "$TREPO/.agents"
+  cr_start rev-ag-unread1
+  chmod 755 "$TREPO/.agents"
+  assert_failure
+  assert_output --partial "agy config folder $TREPO/.agents in the repo can't be fully read"
+  refute_output --partial 'find:'
+  refute_output --partial 'Permission denied'
+  for mode in 000 111; do
+    chmod "$mode" "$TREPO/.agents/skills/a"
+    cr_start "rev-ag-unread-$mode"
+    chmod 755 "$TREPO/.agents/skills/a"
+    assert_failure
+    assert_output --partial "can't be fully read"
+    refute_output --partial 'find:'
+    refute_output --partial 'Permission denied'
+  done
+  run test -e "$MOCK_LOG"
+  assert_failure
+}
+
+@test "agy: the config check is safe with odd repo paths and hostile file names" {
+  agy_env
+  odd="$BATS_TEST_TMPDIR/odd [x] * dir"
+  mkdir -p "$odd"
+  odd="$(cd -P "$odd" && pwd -P)"
+  git -C "$odd" init -q
+  skills_layout "$odd" .agents
+  MOCK_VERDICT=HOLD REX_PAIR_REPO="$odd" cr_start rev-ag-odd01
+  assert_success
+  printf '{}' >"$odd/.agents/mcp_config.json"
+  other="$PLANS/other.md"
+  cp "$PLAN" "$other"
+  REX_PAIR_REPO="$odd" cr_start rev-ag-odd02 "$other"
+  assert_failure
+  assert_output --partial "agy would load $odd/.agents/mcp_config.json"
+  rm "$odd/.agents/mcp_config.json"
+  # A disallowed name carrying an escape sequence and a newline.
+  printf 'x' >"$odd/.agents/skills/a/x"$'\033'"[31m"$'\n'"y.sh"
+  third="$PLANS/third.md"
+  cp "$PLAN" "$third"
+  REX_PAIR_REPO="$odd" cr_start rev-ag-odd03 "$third"
+  assert_failure
+  assert_output --partial 'only skill text files'
+  [[ "$output" != *$'\033'* ]] || fail "raw ESC in the output"
+  la="$("$CR" dir -- "$third")/last-attempt.json"
+  [ -f "$la" ] || fail "no last-attempt.json"
+  ! LC_ALL=C grep -q $'\033' "$la" || fail "raw ESC in last-attempt.json"
+  jq -e . "$la" >/dev/null
+}
+
 @test "agy: refused for a review folder that gained agy config; the round's status says so" {
   agy_env
   export REX_PAIR_AGY_MODEL=gemini-4-neon-high
   MOCK_VERDICT=HOLD cr_start rev-ag-rdir01
   assert_success
   mkdir "$(run_dir rev-ag-rdir01)/.agents"
+  printf '{}' >"$(run_dir rev-ag-rdir01)/.agents/mcp_config.json"
   cr_round rev-ag-rdir01
   assert_failure
   assert_output --partial 'from the review folder'

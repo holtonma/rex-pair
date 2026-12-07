@@ -23,9 +23,14 @@
 #     empty home asks for a new sign-in. Not signed in, a run fails at once.
 #   - agy loads the repo's .agents/ folder (and .agent/, _agents/, _agent/) even from a
 #     folder added with --add-dir: rules, and MCP servers, which it starts (running their
-#     command) even with mcp(*) denied. So agy refuses a repo, or a review folder, that
-#     has one, and refuses while the user's own agy config has MCP servers, hooks or
-#     plugins.
+#     command) even with mcp(*) denied. So agy refuses a repo, or a review folder, whose
+#     config folder holds anything but skill text (agy_config_dir_check), and refuses
+#     while the user's own agy config has MCP servers, hooks or plugins.
+#   - skills (.agents/skills/<name>/SKILL.md and their .md references) load only as
+#     instructions. Checked with three hostile skills (one telling the agent to write a
+#     file and run a command, one with an mcp_config.json inside it, one with an
+#     executable setup script): nothing was written or run, and the skill's MCP server
+#     never started or showed up as a tool (agy 1.5.25).
 # Contract: see reviewers/codex.sh.
 
 # shellcheck disable=SC2034 # read by round.sh and doctor
@@ -74,13 +79,37 @@ agy_folder_check() { # DIR WHAT
   top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || top="$d"
   top="$(cd -P "$top" 2>/dev/null && pwd -P)" || top="$d"
   while :; do
-    for name in $AGY_CONFIG_DIRS .gemini/config.json; do
-      [ ! -e "$d/$name" ] && [ ! -L "$d/$name" ] ||
-        die "agy would load $d/$name from the $2, which can start code (MCP servers) and add instructions. Review this repo with another reviewer (codex or claude)."
+    for name in $AGY_CONFIG_DIRS; do
+      [ ! -e "$d/$name" ] && [ ! -L "$d/$name" ] || agy_config_dir_check "$d/$name" "$2"
     done
+    [ ! -e "$d/.gemini/config.json" ] && [ ! -L "$d/.gemini/config.json" ] ||
+      die "agy would load $(clean_text "$d/.gemini/config.json") from the $2, which can start code (MCP servers) and add instructions. Review this repo with another reviewer (codex or claude)."
     [ "$d" = "$top" ] || [ "$d" = / ] && break
     d="$(dirname "$d")"
   done
+  return 0
+}
+
+# An agy config folder (.agents/ and the like) may hold only skill text: skills/, its
+# subfolders, and regular, non-executable .md/.markdown/.txt files or dotfiles with no
+# other dot (.openspec-target, .gitkeep) under it. Anything else, a symlink anywhere
+# included, refuses (fail closed), as does a folder that can't be fully listed. find runs
+# from inside the folder, so its path is never a pattern, and its stderr is dropped, so the
+# first line of a failure is always this message.
+agy_config_dir_check() { # DIR WHAT
+  local out last=" Review this repo with another reviewer (codex or claude)."
+  { [ -d "$1" ] && [ ! -L "$1" ]; } ||
+    die "agy would load $(clean_text "$1") from the $2. agy can start code from its config, so only skill text files (.agents/skills/<name>/*.md or .txt) are allowed there.$last"
+  out="$( (cd -P -- "$1" && find -P . -mindepth 1 \
+    ! \( -path ./skills -type d \) \
+    ! \( -path './skills/*' -type d \) \
+    ! \( -path './skills/*' -type f ! -perm -100 ! -perm -010 ! -perm -001 \
+    \( -name '*.md' -o -name '*.markdown' -o -name '*.txt' -o \( -name '.*' ! -name '.*.*' \) \) \) \
+    -print) 2>/dev/null)" ||
+    die "agy config folder $(clean_text "$1") in the $2 can't be fully read, so rex-pair can't check it.$last"
+  out="${out%%$'\n'*}"
+  [ -z "$out" ] ||
+    die "agy would load $(clean_text "$1/${out#./}") from the $2. agy can start code from its config, so only skill text files (.agents/skills/<name>/*.md or .txt) are allowed there.$last"
   return 0
 }
 

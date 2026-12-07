@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The `agy` reviewer now reviews a repo that keeps only agent skills in `.agents/skills`
+  (`SKILL.md` and `.md`/`.txt` reference files, as openspec does). Anything else in an agy
+  config folder still refuses, and the message now names the file: an `mcp_config.json`
+  at any depth, other config, hooks, plugins, rules, scripts, executables, symlinks, or a
+  folder that can't be fully read. ([#38](https://github.com/holtonma/rex-pair/issues/38))
+
 ## [0.2.0] - 2026-12-06
 
 ### Added
