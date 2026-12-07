@@ -266,6 +266,11 @@ keep a value already set (by `open` or on the command line) winning:
 export REX_PAIR_AGY_MODEL="${REX_PAIR_AGY_MODEL:-gemini-4-neon-high}"
 ```
 
+For one session, put the value on the command line instead:
+`REX_PAIR_AGY_MODEL=gemini-4-neon-xhigh rex-pair open`. In a session that's already open,
+`export` it in the review pane; the next round uses it. agy's model names include the
+effort (`gemini-4-neon-medium`), so `REX_PAIR_AGY_MODEL` alone sets both.
+
 **agy** (Google's Antigravity CLI) runs with your own agy login. A run denies every action
 but reading, whatever your agy settings allow. A repo's `.agents/skills` (agent skills,
 such as openspec's) is fine. Anything else in a repo's agy config folder (`.agents/` and
