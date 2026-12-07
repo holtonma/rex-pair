@@ -358,7 +358,7 @@ skills_layout() { # DIR NAME
 
 @test "agy: anything but skill text in an agy config folder refuses, naming it, before agy starts" {
   agy_env
-  local n=0 bad
+  local n=0
   try_bad() { # SETUP-DESCRIPTION EXPECTED-PATH
     n=$((n + 1))
     cr_start "rev-ag-bad-$n"
@@ -448,8 +448,10 @@ skills_layout() { # DIR NAME
   [[ "$output" != *$'\033'* ]] || fail "raw ESC in the output"
   la="$("$CR" dir -- "$third")/last-attempt.json"
   [ -f "$la" ] || fail "no last-attempt.json"
-  ! LC_ALL=C grep -q $'\033' "$la" || fail "raw ESC in last-attempt.json"
-  jq -e . "$la" >/dev/null
+  # Decoded as wait reads it: JSON stores ESC as \u001b, so grepping the file can't tell.
+  err="$(jq -r .error "$la")"
+  [[ "$err" != *$'\033'* ]] || fail "raw ESC in last-attempt.json's error"
+  [[ "$err" == *'skills/a/x[31m'* ]] || fail "not the sanitized name: $err"
 }
 
 @test "agy: refused for a review folder that gained agy config; the round's status says so" {
