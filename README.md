@@ -59,7 +59,7 @@ saved next to them). Use `--prefix DIR` to install somewhere else. Add `~/.local
 missing.
 
 To upgrade, `git pull` and run `./install.sh` again. For a fixed version, check out a
-release tag first (`git checkout v0.1.0`); see
+release tag first (`git checkout v0.2.0`); see
 [Releases](https://github.com/holtonma/rex-pair/releases).
 
 ## Use
@@ -211,8 +211,9 @@ printf '%s' "$input" | rex-pair statusline
 | `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
 | `agy` | agy permission rules for that run only: everything but reading denied; refused on a repo with its own agy config | no | yes |
 
-Set a default with `REX_PAIR_REVIEWER=claude`. It picks the reviewer when a review starts;
-a review keeps that reviewer, and says so if `REX_PAIR_REVIEWER` later differs.
+Set a default with `REX_PAIR_REVIEWER=claude` (to set it, with a fallback order, for every
+session, see "Set your reviewer order once" below). It picks the reviewer when a review
+starts; a review keeps that reviewer, and says so if `REX_PAIR_REVIEWER` later differs.
 
 **Switching reviewers mid-review.** When a reviewer hits its usage limit, switch the review
 instead of starting over:
@@ -247,6 +248,11 @@ Use the `${VAR:-default}` form: the review pane starts your shell after `rex-pai
 set these, so a plain `export` would replace what `open` (or your command line) chose. A
 session started with another reviewer (`rex-pair open --reviewer codex`) leaves that one out
 of the list: here, its fallback is just `claude`.
+
+Sessions that are already open keep what `open` gave them; restarting the pane's shell
+doesn't change that. To switch one, run the same values as a plain `export` in its review
+pane, for example `export REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=codex,claude`. Reviews
+already started keep their reviewer (`review --reviewer` moves one).
 
 **Model and effort.** Each reviewer uses its CLI's default model unless you set
 `REX_PAIR_AGY_MODEL`, `REX_PAIR_CODEX_MODEL` or `REX_PAIR_CLAUDE_MODEL` (for example
