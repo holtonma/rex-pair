@@ -49,7 +49,8 @@ Fixes go into the latest 0.1.x release.
     `--strict-mcp-config` (no MCP servers). `--add-dir` grants read access to the review
     folder only. Checked live on Claude Code 2.1.335: told to create and edit files, the
     reviewer had no tool to do it and the repo was unchanged. It can't run tests.
-  - *agy* (Google's Antigravity CLI): enforced by agy's permission engine, not the OS.
+  - *agy* (Google's Antigravity CLI), and *agy-claude* (the same adapter on a Claude
+    model): enforced by agy's permission engine, not the OS.
     The prompt goes in as one stream-json message on stdin. `--settings`, for that run
     only and never saved, denies every action but reading: `write_file`, `command`, `mcp`,
     `read_url`, `execute_url`, `download_url` and `unsandboxed`, with `toolPermission: request-review`, so a

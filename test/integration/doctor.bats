@@ -63,6 +63,17 @@ setup() {
   assert_line --partial 'FAIL  no reviewer CLI works'
 }
 
+@test "doctor: lists agy-claude, and warns when agy doesn't list its model" {
+  run "$CR" install
+  run "$CR" doctor
+  assert_success
+  assert_line --partial 'ok    reviewer agy-claude (read-only by policy)'
+  MOCK_MODELS=gemini-4-neon-medium run "$CR" doctor
+  assert_success
+  assert_line --partial "warn  reviewer agy-claude: REX_PAIR_AGY_CLAUDE_MODEL is claude-opus-5-5-medium, which agy doesn't list"
+  assert_line --partial 'ok    reviewer agy (read-only by policy)'
+}
+
 @test "doctor: the old codex-review zsh function shadowing rex-pair is a failure" {
   command -v zsh >/dev/null || skip "no zsh"
   run "$CR" install

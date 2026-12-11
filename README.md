@@ -210,6 +210,7 @@ printf '%s' "$input" | rex-pair statusline
 | `codex` (default) | OS sandbox: it can write only to a scratch folder made for each round and deleted after it | yes, from that folder | yes |
 | `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
 | `agy` | agy permission rules for that run only: everything but reading denied; refused on a repo with agy config beyond skill text | no | yes |
+| `agy-claude` | the same as `agy`: it is agy, run on a Claude model (`claude-opus-5-5-medium` by default) | no | yes |
 
 Set a default with `REX_PAIR_REVIEWER=claude` (to set it, with a fallback order, for every
 session, see "Set your reviewer order once" below). It picks the reviewer when a review
@@ -232,7 +233,13 @@ the plan's exact text.
 example `REX_PAIR_FALLBACK=codex,claude rex-pair open`, which checks it and passes it on to
 the review pane). A round or audit that fails on a usage limit is then rerun, as the next
 round, on the first reviewer in the list that this review hasn't used yet and that can run.
-If that one hits a limit too, the next one takes over, and so on. A review never goes back to
+If that one hits a limit too, the next one takes over, and so on.
+
+agy has two separate quotas, one for Gemini models and one for Claude and GPT models
+(`agy usage` shows both). The `agy-claude` reviewer is agy on a Claude model, so a review
+that hits agy's Gemini limit can go on with agy's other quota first:
+`REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,claude`. A Gemini limit counts
+only `agy` as used; `agy-claude` hitting its own limit then moves on to codex. A review never goes back to
 a reviewer it has used, also in a later round or audit, and also one you switched to by hand.
 The banner says so at each step, and `rex-pair wait` follows every rerun. When none is left,
 `wait` prints `fallback: none left (...)`, with each entry's reason.
@@ -241,21 +248,22 @@ The banner says so at each step, and `rex-pair wait` follows every rerun. When n
 
 ```sh
 export REX_PAIR_REVIEWER="${REX_PAIR_REVIEWER:-agy}"
-export REX_PAIR_FALLBACK="${REX_PAIR_FALLBACK:-codex,claude}"
+export REX_PAIR_FALLBACK="${REX_PAIR_FALLBACK:-agy-claude,codex,claude}"
 ```
 
 Use the `${VAR:-default}` form: the review pane starts your shell after `rex-pair open` has
 set these, so a plain `export` would replace what `open` (or your command line) chose. A
 session started with another reviewer (`rex-pair open --reviewer codex`) leaves that one out
-of the list: here, its fallback is just `claude`.
+of the list: here, its fallback is `agy-claude`, then `claude`.
 
 Sessions that are already open keep what `open` gave them; restarting the pane's shell
 doesn't change that. To switch one, run the same values as a plain `export` in its review
-pane, for example `export REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=codex,claude`. Reviews
+pane, for example `export REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,claude`. Reviews
 already started keep their reviewer (`review --reviewer` moves one).
 
 **Model and effort.** Each reviewer uses its CLI's default model unless you set
-`REX_PAIR_AGY_MODEL`, `REX_PAIR_CODEX_MODEL` or `REX_PAIR_CLAUDE_MODEL` (for example
+`REX_PAIR_AGY_MODEL`, `REX_PAIR_AGY_CLAUDE_MODEL`, `REX_PAIR_CODEX_MODEL` or
+`REX_PAIR_CLAUDE_MODEL` (for example
 `gemini-4-neon-high`, `gpt-6-astra` or `opus`; `agy models` lists agy's), and its reasoning
 effort with `REX_PAIR_<REVIEWER>_EFFORT` (`low`, `medium`, `high`, `xhigh` or `max`).
 `rex-pair open` checks them and passes them on to the review pane. Each round's status, and
@@ -269,7 +277,10 @@ export REX_PAIR_AGY_MODEL="${REX_PAIR_AGY_MODEL:-gemini-4-neon-high}"
 For one session, put the value on the command line instead:
 `REX_PAIR_AGY_MODEL=gemini-4-neon-xhigh rex-pair open`. In a session that's already open,
 `export` it in the review pane; the next round uses it. agy's model names include the
-effort (`gemini-4-neon-medium`), so `REX_PAIR_AGY_MODEL` alone sets both.
+effort (`gemini-4-neon-medium`), so `REX_PAIR_AGY_MODEL` alone sets both. `agy-claude`
+always runs a model: `REX_PAIR_AGY_CLAUDE_MODEL`, by default `claude-opus-5-5-medium`. An agy
+model must be one `agy models` lists: `doctor` warns, `open` refuses, and a fallback chain
+skips a reviewer whose model isn't there.
 
 **agy** (Google's Antigravity CLI) runs with your own agy login. A run denies every action
 but reading, whatever your agy settings allow. A repo's `.agents/skills` (agent skills,
@@ -288,8 +299,9 @@ names the file. It also refuses while your own agy config has MCP servers, hooks
 | `REX_PAIR_RUBRIC` | built in | your own plan-review instructions |
 | `REX_PAIR_CLAUDE_MODEL` | Claude Code's | model for the `claude` reviewer |
 | `REX_PAIR_AGY_MODEL`, `REX_PAIR_CODEX_MODEL` | the CLI's | model for the `agy` / `codex` reviewer |
-| `REX_PAIR_AGY_EFFORT`, `REX_PAIR_CODEX_EFFORT`, `REX_PAIR_CLAUDE_EFFORT` | the CLI's | reasoning effort: `low`, `medium`, `high`, `xhigh` or `max` |
-| `REX_PAIR_CODEX_BIN`, `REX_PAIR_CLAUDE_BIN`, `REX_PAIR_AGY_BIN` | `codex`, `claude`, `agy` | reviewer commands |
+| `REX_PAIR_AGY_CLAUDE_MODEL` | `claude-opus-5-5-medium` | model for the `agy-claude` reviewer (one `agy models` lists) |
+| `REX_PAIR_AGY_EFFORT`, `REX_PAIR_AGY_CLAUDE_EFFORT`, `REX_PAIR_CODEX_EFFORT`, `REX_PAIR_CLAUDE_EFFORT` | the CLI's | reasoning effort: `low`, `medium`, `high`, `xhigh` or `max` |
+| `REX_PAIR_CODEX_BIN`, `REX_PAIR_CLAUDE_BIN`, `REX_PAIR_AGY_BIN` | `codex`, `claude`, `agy` | reviewer commands (`agy-claude` uses `REX_PAIR_AGY_BIN`) |
 | `REX_PAIR_COLOR` | `auto` | colors in the review pane: `auto` (on a terminal), `always`, `never`; `NO_COLOR` turns them off |
 | `REX_PAIR_NOTIFY` | `off` | when a round finishes: `on` (desktop notification and bell), `desktop`, `bell` or `off`. `open` passes it on to the review pane |
 | `REX_PAIR_NOTIFY_BIN` | `osascript` on macOS, `notify-send` elsewhere | the desktop notifier command |

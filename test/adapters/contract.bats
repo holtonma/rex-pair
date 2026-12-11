@@ -557,17 +557,97 @@ skills_layout() { # DIR NAME
   assert_output --partial 'cannot run the tests'
 }
 
+# ---- agy-claude ----------------------------------------------------------------------------
+# The agy adapter on agy's other quota: same read-only argv, its own name and model.
+
+@test "agy-claude: agy's read-only argv, with --model claude-opus-5-5-medium by default" {
+  agy_env
+  REX_PAIR_AGY_MODEL=gemini-4-neon-high REX_PAIR_REVIEWER=agy-claude cr_start rev-agc-argv1
+  assert_success
+  run args_of_call 1
+  assert_line -- '--settings'
+  assert_line --partial '"deny":["write_file(*)","command(*)","mcp(*)"'
+  assert_line -- '--sandbox'
+  assert_line -- '--add-dir'
+  assert_line -- '--model'
+  assert_line claude-opus-5-5-medium
+  refute_line gemini-4-neon-high # REX_PAIR_AGY_MODEL is agy's, not agy-claude's
+  refute_line -- '--effort'
+  refute_output --partial 'dangerously'
+  s="$(run_dir rev-agc-argv1)/round-1.status.json"
+  assert_equal "$(jq -r '"\(.reviewer) \(.model)"' "$s")" 'agy-claude claude-opus-5-5-medium'
+}
+
+@test "agy-claude: its own model and effort variables; agy ignores them" {
+  agy_env
+  REX_PAIR_AGY_CLAUDE_MODEL=claude-opus-5-5-high REX_PAIR_AGY_CLAUDE_EFFORT=max \
+    REX_PAIR_REVIEWER=agy-claude cr_start rev-agc-opt01
+  assert_success
+  run args_of_call 1
+  assert_line claude-opus-5-5-high
+  assert_line max
+  third="$PLANS/agy-own.md"
+  cp "$PLAN" "$third"
+  : >"$MOCK_LOG"
+  REX_PAIR_AGY_CLAUDE_MODEL=claude-opus-5-5-high REX_PAIR_REVIEWER=agy cr_start rev-agc-opt02 "$third"
+  assert_success
+  run args_of_call 1
+  refute_line -- '--model'
+}
+
+@test "agy-claude: refused on a repo with agy config, like agy" {
+  agy_env
+  odd="$BATS_TEST_TMPDIR/odd"
+  mkdir -p "$odd/.agents"
+  git -C "$odd" init -q
+  printf '{}' >"$odd/.agents/mcp_config.json"
+  REX_PAIR_REVIEWER=agy-claude REX_PAIR_REPO="$odd" cr_start rev-agc-cfg01
+  assert_failure
+  assert_output --partial 'mcp_config.json'
+  [ ! -s "$MOCK_LOG" ] || fail "agy ran"
+}
+
+@test "agy models: a model agy doesn't list is refused, naming its variable" {
+  agy_env
+  MOCK_MODELS=gemini-4-neon-medium REX_PAIR_REVIEWER=agy-claude cr_start rev-agm-0001
+  assert_failure
+  assert_output --partial "REX_PAIR_AGY_CLAUDE_MODEL is claude-opus-5-5-medium, which agy doesn't list"
+  third="$PLANS/agm2.md"
+  cp "$PLAN" "$third"
+  REX_PAIR_AGY_MODEL=nope REX_PAIR_REVIEWER=agy cr_start rev-agm-0002 "$third"
+  assert_failure
+  assert_output --partial "REX_PAIR_AGY_MODEL is nope, which agy doesn't list"
+  [ ! -s "$MOCK_LOG" ] || fail "agy ran"
+}
+
+@test "agy models: when agy can't list its models, the check doesn't refuse" {
+  agy_env
+  MOCK_MODELS_FAIL=1 REX_PAIR_AGY_MODEL=whatever REX_PAIR_REVIEWER=agy cr_start rev-agm-0003
+  assert_success
+  third="$PLANS/agm4.md"
+  cp "$PLAN" "$third"
+  MOCK_MODELS='' REX_PAIR_REVIEWER=agy-claude cr_start rev-agm-0004 "$third"
+  assert_success
+}
+
+@test "agy models: with no model set, agy doesn't need the list" {
+  agy_env
+  MOCK_MODELS=something-else REX_PAIR_REVIEWER=agy cr_start rev-agm-0005
+  assert_success
+}
+
 # ---- Model and effort ------------------------------------------------------------------------
 
 @test "model and effort: each reviewer passes them, in new and resumed rounds, and records them" {
-  for r in agy claude codex; do
+  for r in agy agy-claude claude codex; do
     other="$PLANS/me-$r.md"
     cp "$PLAN" "$other"
     : >"$MOCK_LOG"
-    up="$(printf '%s' "$r" | tr '[:lower:]' '[:upper:]')"
+    up="$(printf '%s' "$r" | tr '[:lower:]-' '[:upper:]_')"
+    # agy checks the model against `agy models`.
     env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" REX_PAIR_REVIEWER="$r" MOCK_VERDICT=HOLD \
-      "$CR" review --start --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: start failed"
-    env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" \
+      MOCK_MODELS="m-$r.1" "$CR" review --start --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: start failed"
+    env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" MOCK_MODELS="m-$r.1" \
       "$CR" review --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: round 2 failed"
     for n in 1 2; do
       run args_of_call "$n"
@@ -650,7 +730,7 @@ skills_layout() { # DIR NAME
 @test "gemini is gone: an unknown reviewer, and its opt-in is mentioned nowhere" {
   REX_PAIR_REVIEWER=gemini cr_start rev-gone-001
   assert_failure
-  assert_output --partial 'unknown reviewer: gemini (available: agy, claude, codex)'
+  assert_output --partial 'unknown reviewer: gemini (available: agy, agy-claude, claude, codex)'
   run grep -rIl -e ALLOW_UNSANDBOXED -e REX_PAIR_GEMINI "$REPO_ROOT/bin" "$REPO_ROOT/lib" "$REPO_ROOT/share" \
     "$REPO_ROOT/README.md" "$REPO_ROOT/SECURITY.md" "$REPO_ROOT/CLAUDE.md" "$REPO_ROOT/Makefile" "$REPO_ROOT/test/smoke"
   assert_output ''

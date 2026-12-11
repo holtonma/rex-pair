@@ -75,13 +75,12 @@ load_reviewer() { # NAME
   . "$LIB_DIR/reviewers/$1.sh"
 }
 
+# Sorted in the C locale, so the list reads the same everywhere (agy before agy-claude).
 available_reviewers() {
-  local f out=""
+  local f
   for f in "$LIB_DIR"/reviewers/*.sh; do
-    f="$(basename "$f" .sh)"
-    out="${out:+$out, }$f"
-  done
-  printf '%s' "$out"
+    basename "$f" .sh
+  done | LC_ALL=C sort | paste -sd, - | sed 's/,/, /g'
 }
 
 usage() {
@@ -140,7 +139,8 @@ Environment:
   REX_PAIR_CODEX_BIN     the codex command (default codex)
   REX_PAIR_CLAUDE_BIN    the claude command, for the claude reviewer (default claude)
   REX_PAIR_AGY_BIN       the agy command, for the agy reviewer (default agy)
-  REX_PAIR_<R>_MODEL     model for reviewer R (AGY, CODEX or CLAUDE; default: its CLI's)
+  REX_PAIR_<R>_MODEL     model for reviewer R (AGY, AGY_CLAUDE, CODEX or CLAUDE; default: its
+                         CLI's; AGY_CLAUDE's is claude-opus-5-5-medium)
   REX_PAIR_<R>_EFFORT    reasoning effort for reviewer R: low, medium, high, xhigh or max
   REX_PAIR_COLOR         colors in the review pane: auto (on a terminal), always, never;
                          NO_COLOR turns them off either way

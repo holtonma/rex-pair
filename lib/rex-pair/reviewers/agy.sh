@@ -42,6 +42,9 @@ REVIEWER_MODEL="${REX_PAIR_AGY_MODEL:-}"
 # shellcheck disable=SC2034
 REVIEWER_EFFORT="${REX_PAIR_AGY_EFFORT:-}"
 REVIEWER_EFFORTS="low medium high xhigh max"
+# The variables REVIEWER_MODEL and REVIEWER_EFFORT come from, for messages (agy-claude.sh
+# sets its own).
+AGY_MODEL_VAR=REX_PAIR_AGY_MODEL AGY_EFFORT_VAR=REX_PAIR_AGY_EFFORT
 
 AGY_SETTINGS='{"toolPermission":"request-review","enableTerminalSandbox":true,"allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)","unsandboxed(*)"]}}'
 # The folders agy reads agent config from (rules, MCP servers, hooks, plugins, agents).
@@ -115,9 +118,9 @@ agy_config_dir_check() { # DIR WHAT
 
 reviewer_check() {
   local bin h flag flags="--print --input-format --output-format --settings --sandbox --add-dir --conversation"
-  reviewer_opt_check REX_PAIR_AGY_MODEL "$REVIEWER_MODEL" model
+  reviewer_opt_check "$AGY_MODEL_VAR" "$REVIEWER_MODEL" model
   # shellcheck disable=SC2086 # the list is a fixed literal
-  reviewer_opt_check REX_PAIR_AGY_EFFORT "$REVIEWER_EFFORT" effort $REVIEWER_EFFORTS
+  reviewer_opt_check "$AGY_EFFORT_VAR" "$REVIEWER_EFFORT" effort $REVIEWER_EFFORTS
   [ -n "$REVIEWER_MODEL" ] && flags="$flags --model"
   [ -n "$REVIEWER_EFFORT" ] && flags="$flags --effort"
   bin="$(reviewer_bin)"
@@ -129,7 +132,20 @@ reviewer_check() {
   agy_user_check
   # The repo a review reads (open sets it), so a fallback chain skips agy before the round.
   [ -z "${REX_PAIR_REPO:-}" ] || agy_folder_check "$REX_PAIR_REPO" repo
+  # Last: the safety checks above need no network.
+  [ -z "$REVIEWER_MODEL" ] || agy_model_check "$bin"
   return 0
+}
+
+# The model must be one `agy models` lists (its first column; "Fetching..." goes to stderr).
+# If agy can't list them (offline, an older agy), don't refuse: the run reports its own error.
+agy_model_check() { # BIN
+  local out
+  out="$("$1" models 2>/dev/null)" || return 0
+  out="$(printf '%s\n' "$out" | awk -F'\t' 'NF { print $1 }')"
+  [ -n "$out" ] || return 0
+  printf '%s\n' "$out" | grep -Fxq -- "$REVIEWER_MODEL" ||
+    die "$AGY_MODEL_VAR is $(clean_text "$REVIEWER_MODEL"), which agy doesn't list. Run agy models to see them."
 }
 
 # The prompt arrives on stdin and leaves as one stream-json input message: a fixed script,

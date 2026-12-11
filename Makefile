@@ -35,7 +35,7 @@ test: $(BATS) ## All tests.
 
 check: lint test ## Everything CI runs, locally.
 
-smoke: ## Live review round against a real reviewer CLI (REVIEWER=codex|claude|agy). Not run in CI.
+smoke: ## Live review round against a real reviewer CLI (REVIEWER=codex|claude|agy|agy-claude). Not run in CI.
 	@if [ -x test/smoke/run ]; then test/smoke/run "$(REVIEWER)"; else echo "smoke: not available yet"; fi
 
 clean: ## Remove fetched dependencies and scratch output.

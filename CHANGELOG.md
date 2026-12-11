@@ -6,7 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- An `agy-claude` reviewer: agy on a Claude model (`REX_PAIR_AGY_CLAUDE_MODEL`, default
+  `claude-opus-5-5-medium`), which uses agy's separate Claude quota. With
+  `REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,claude`, a review that hits agy's
+  Gemini limit goes on with agy on Claude before leaving agy. It runs with the same read-only
+  settings and checks as `agy`. ([#41](https://github.com/holtonma/rex-pair/issues/41))
+
 ### Changed
+- The agy reviewers check their model against `agy models`: `doctor` warns, `open` refuses,
+  and a fallback chain skips a reviewer whose model agy doesn't list. If agy can't list its
+  models, the check doesn't refuse.
 - The `agy` reviewer now reviews a repo that keeps only agent skills in `.agents/skills`
   (`SKILL.md` and `.md`/`.txt` reference files, as openspec does). Anything else in an agy
   config folder still refuses, and the message now names the file: an `mcp_config.json`

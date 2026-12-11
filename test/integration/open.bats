@@ -118,6 +118,20 @@ rex_call() {
   assert_output '' # rex never ran
 }
 
+@test "open: agy-claude's model and effort are checked and passed on to the review pane" {
+  REX_PAIR_AGY_CLAUDE_MODEL=claude-opus-5-5-high REX_PAIR_AGY_CLAUDE_EFFORT=high run "$CR" open "$TREPO"
+  assert_success
+  run rex_call new
+  assert_line REX_PAIR_AGY_CLAUDE_MODEL=claude-opus-5-5-high
+  assert_line REX_PAIR_AGY_CLAUDE_EFFORT=high
+  : >"$MOCK_LOG"
+  REX_PAIR_AGY_CLAUDE_MODEL='a b' run "$CR" open "$TREPO"
+  assert_failure
+  assert_output --partial 'REX_PAIR_AGY_CLAUDE_MODEL must be a model name'
+  run rex_call new
+  assert_output '' # rex never ran
+}
+
 @test "open: defaults to the current folder" {
   cd "$TREPO"
   run "$CR" open
