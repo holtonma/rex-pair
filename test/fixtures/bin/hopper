@@ -1,0 +1,42 @@
+#!/bin/bash
+# A stand-in for the hopper CLI, for lanes. Records each call's argv in MOCK_LOG (one
+# "--- hopper" line, the folder it ran in as "cwd=...", then one argument per line).
+# Its output follows hopper's docs/conductor.md at d07ee79:
+#   train settings --json   prints MOCK_HOPPER_SETTINGS ({repo, branch, settings}) and exits
+#                           MOCK_HOPPER_SETTINGS_EXIT (default 0)
+#   MOCK_HOPPER_STDERR      also written to stderr by every call
+#   lane next REPO --json   exits with the next line of the file MOCK_HOPPER_LANE_EXITS
+#                           (each call takes one; the last repeats; default 0), printing
+#                           MOCK_HOPPER_LANE_OUT on 0 and a message otherwise
+set -u
+if [ -n "${MOCK_LOG:-}" ]; then
+  {
+    printf -- '--- hopper\ncwd=%s\n' "$(pwd -P)"
+    printf '%s\n' "$@"
+  } >>"$MOCK_LOG"
+fi
+[ -n "${MOCK_HOPPER_STDERR:-}" ] && printf '%s\n' "$MOCK_HOPPER_STDERR" >&2
+default_item='{"ref":"o/app#7","kind":"issue","why":"queue","pr":null,"prep":null,"owner_answers":[],"claimed":false}'
+case "${1:-} ${2:-}" in
+  "train settings")
+    printf '%s\n' "${MOCK_HOPPER_SETTINGS:-}"
+    exit "${MOCK_HOPPER_SETTINGS_EXIT:-0}"
+    ;;
+  "lane next")
+    code=0
+    f="${MOCK_HOPPER_LANE_EXITS:-}"
+    if [ -n "$f" ] && [ -s "$f" ]; then
+      code="$(head -n 1 "$f")"
+      if [ "$(wc -l <"$f" | tr -d ' ')" -gt 1 ]; then
+        tail -n +2 "$f" >"$f.tmp" && mv -f "$f.tmp" "$f"
+      fi
+    fi
+    case "$code" in
+      0) printf '%s\n' "${MOCK_HOPPER_LANE_OUT:-$default_item}" ;;
+      3) printf 'hopper: nothing to take in %s\n' "${3:-?}" >&2 ;;
+      *) printf 'hopper: GitHub said no\n' >&2 ;;
+    esac
+    exit "$code"
+    ;;
+esac
+exit 0

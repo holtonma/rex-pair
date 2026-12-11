@@ -174,19 +174,33 @@ Greenlight needs the hook that `rex-pair install` adds; `open --greenlight` refu
 without it. `rex-pair status` in a terminal shows the ordinary gate, so after 4 HOLD rounds
 it can say "open" while a greenlight session's gate still blocks.
 
-## Release-train lanes (planned)
+## Release-train lanes
 
-> Not built yet. This is the agreed design for
-> [#42](https://github.com/holtonma/rex-pair/issues/42), which builds on
-> [hopper#21](https://github.com/holtonma/hopper/issues/21) (lane selection) and
-> [hopper#17](https://github.com/holtonma/hopper/issues/17) (the conductor). See
-> [hopper's docs/conductor.md](https://github.com/holtonma/hopper/blob/main/docs/conductor.md)
-> for trains themselves.
+Lanes ([#42](https://github.com/holtonma/rex-pair/issues/42)) build on hopper's lane
+selection ([hopper#21](https://github.com/holtonma/hopper/issues/21)) and feed its conductor
+([hopper#17](https://github.com/holtonma/hopper/issues/17)). See
+[hopper's docs/conductor.md](https://github.com/holtonma/hopper/blob/main/docs/conductor.md)
+for trains themselves.
 
 A **lane** is a greenlight session that keeps going: it takes one item after another, with
 no `--max`, and leaves each as a reviewed PR. A **conductor** session merges ready PRs
 (**cars**) in trains and deploys them. Lanes never merge, deploy or run a `hopper train`
 command that changes anything.
+
+```sh
+# The repo's .hopper/conductor.json on main has, say:
+#   "lanes": {"count": 2, "reviewer": "codex", "fallback": ["claude"]}
+git -C ~/git/app worktree add ~/git/app-lane1 origin/main
+git -C ~/git/app worktree add ~/git/app-lane2 origin/main
+rex-pair open ~/git/app-lane1 --greenlight --lane 1
+rex-pair open ~/git/app-lane2 --greenlight --lane 2
+```
+
+Each lane needs its own checkout (a `git worktree`); `open` doesn't make one. `--lane N`
+takes no `--reviewer`, `--fallback`, `--name` or `--max`: they come from the settings, which
+hopper reads from the default branch on GitHub. Options after `--` go to Claude before the
+lane's first prompt. Session names leave the owner out, so run lanes for two owners'
+same-named repos on different machines.
 
 ### How a lane works
 
@@ -196,17 +210,18 @@ command that changes anything.
 | Pick | Bumped cars first, then the queue, then `ready-for-claude`, then other unblocked items by hopper priority. Skips `needs-owner`, `owner-task`, `store-release`, `wontfix` and Needs you. The claim is locked, so two lanes never take the same item. | `hopper lane next --claim` |
 | Ready check | Before planning: is the goal clear, can the code locations be found, and is there no blocking owner question? If not, it parks with its questions and recommended answers. A bumped item skips this and works from the bump comment. | the lane |
 | Plan | An issue gets a plan. A PR item (a Dependabot bump, say) gets a car brief: what changed upstream, breaking changes, what code uses it, what to test. A major bump parks for the owner. Review to SHIP, as in greenlight. | the lane, the reviewer |
-| Work | A fresh branch from the default branch. A PR item, or an issue with an open PR, uses the PR's own head branch. | `hopper worktree` |
-| Audit | Commit, then a diff audit to SHIP at the PR's exact head. | the lane, the reviewer |
+| Work | In the lane's own checkout, before planning: a fresh branch from the default branch, or for a PR item, or an issue with an open PR, the PR's own head branch. A bumped car merges the default branch in (never a rebase). | the lane (`git switch`) |
+| Audit | Commit, then a diff audit to SHIP at the PR's exact head, from the branch's merge-base when the review started elsewhere. | the lane, the reviewer |
 | Hand off | Open the PR (or push to the PR item's branch), then `hopper done`. In review plus the review records make it a ready car; nothing extra is written on the PR. | the lane; `hopper train check` reads it |
-| Next | The review pane waits until the Claude pane is idle, then sends `/clear` and the next item, so each item starts with a clean context. | the review pane |
+| Next | Claude sends `rex-pair handoff` to the review pane and stops. The pane waits until Claude's pane is idle (Rex's program status says `idle` or `done`) and `hopper lane next` has an item (checking every `REX_PAIR_LANE_POLL` seconds, 10 minutes by default, when there is none), then sends `/clear` and the lane prompt, so each item starts with a clean context. Claude claims the item after `/clear`. | the review pane |
 
 ### When a lane waits instead of parking
 
 | Situation | What the lane does |
 |---|---|
 | One reviewer hits a usage limit | The round reruns on the next fallback reviewer, as in greenlight. |
-| Every reviewer is at its limit | It waits until the earliest reset, then resumes with the first reviewer. It parks as Needs you only when the wait would be over about 12 hours or no reset time can be read. |
+| Every reviewer is at its limit | The review pane waits until the earliest reset it can read in the reviewers' limit messages, plus a minute, then runs the next round itself, in the same review, on the first reviewer in the lane's order whose reset has come (the lane's own reviewer when its reset is first). `rex-pair wait` prints a `limit:` line and follows it. It parks as Needs you only when no reset time can be read, the wait would be over 12 hours (`REX_PAIR_LANE_MAX_WAIT`), or the review has already waited 3 times. Reset times without a zone are read as local time. Ctrl-C in the review pane ends a wait. |
+| A park while in plan mode (8 rounds without SHIP, say) | The lane stops, as greenlight does: plan mode can't end without SHIP. Parks before planning (not ready, a major bump) move on to the next item. |
 
 ### Duet prep, when there is one
 
@@ -370,6 +385,10 @@ names the file. It also refuses while your own agy config has MCP servers, hooks
 | `REX_PAIR_NOTIFY` | `off` | when a round finishes: `on` (desktop notification and bell), `desktop`, `bell` or `off`. `open` passes it on to the review pane |
 | `REX_PAIR_NOTIFY_BIN` | `osascript` on macOS, `notify-send` elsewhere | the desktop notifier command |
 | `REX_PAIR_GREENLIGHT` | unset | `1` turns on greenlight mode in a Claude session; `open --greenlight` sets it, with `REX_PAIR_FALLBACK` and `REX_PAIR_GREENLIGHT_MAX` |
+| `REX_PAIR_LANE`, `REX_PAIR_LANE_REPO` | unset | the lane number and its `OWNER/REPO`; `open --lane` sets them. In the review pane, `REX_PAIR_LANE` turns on waiting for a usage-limit reset |
+| `REX_PAIR_LANE_POLL` | `600` | in `handoff`: seconds between checks for a new item |
+| `REX_PAIR_LANE_MAX_WAIT` | `43200` | in a lane: the longest wait for a usage-limit reset, in seconds |
+| `REX_PAIR_HANDOFF_IDLE` | `1800` | in `handoff`: seconds to wait for Claude's pane to go idle before giving up |
 | `REX_PAIR_PROGRAM_STATUS` | `auto` | report the review pane's state and reviewer chip to Rex (OSC 7501): `auto` (in a Rex pane on a terminal), `always`, `never` (no chip either); `rex-pair open` passes it on to the review pane |
 | `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |
 
