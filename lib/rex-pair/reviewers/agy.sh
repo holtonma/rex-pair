@@ -137,11 +137,46 @@ reviewer_check() {
   return 0
 }
 
+# `agy models` fetches over the network, so it gets 10 seconds (REX_PAIR_TEST_AGY_MODELS_WAIT
+# in tests). It runs in its own process group, killed whole when time runs out, and writes to
+# a temp file, so nothing it leaves behind can hold a pipe open. Fails on timeout or error.
+agy_models() { # BIN
+  (
+    limit="${REX_PAIR_TEST_AGY_MODELS_WAIT:-10}"
+    case "$limit" in '' | *[!0-9]*) limit=10 ;; esac
+    tmp="$(mktemp "${TMPDIR:-/tmp}/rex-pair-agy-models.XXXXXX")" || exit 1
+    set -m
+    "$1" models </dev/null >"$tmp" 2>/dev/null &
+    pid=$!
+    set +m
+    i=0
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ "$i" -ge $((limit * 10)) ]; then
+        kill -TERM -- "-$pid" 2>/dev/null
+        sleep 0.2
+        kill -KILL -- "-$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        rm -f "$tmp"
+        exit 1
+      fi
+      sleep 0.1
+      i=$((i + 1))
+    done
+    wait "$pid" || {
+      rm -f "$tmp"
+      exit 1
+    }
+    cat "$tmp"
+    rm -f "$tmp"
+  )
+}
+
 # The model must be one `agy models` lists (its first column; "Fetching..." goes to stderr).
-# If agy can't list them (offline, an older agy), don't refuse: the run reports its own error.
+# If agy can't list them (offline, slow, an older agy), don't refuse: the run reports its own
+# error.
 agy_model_check() { # BIN
   local out
-  out="$("$1" models 2>/dev/null)" || return 0
+  out="$(agy_models "$1")" || return 0
   out="$(printf '%s\n' "$out" | awk -F'\t' 'NF { print $1 }')"
   [ -n "$out" ] || return 0
   printf '%s\n' "$out" | grep -Fxq -- "$REVIEWER_MODEL" ||

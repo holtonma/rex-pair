@@ -630,6 +630,20 @@ skills_layout() { # DIR NAME
   assert_success
 }
 
+@test "agy models: a list that hangs is given up on, killed with its children, and doesn't refuse" {
+  agy_env
+  pidfile="$BATS_TEST_TMPDIR/models.pid"
+  start=$SECONDS
+  MOCK_MODELS_HANG=1 MOCK_MODELS_PIDFILE="$pidfile" REX_PAIR_TEST_AGY_MODELS_WAIT=1 \
+    REX_PAIR_REVIEWER=agy-claude cr_start rev-agm-hang1
+  assert_success
+  [ $((SECONDS - start)) -lt 60 ] || fail "the check waited too long"
+  run args_of_call 1
+  assert_line claude-opus-5-5-medium # the round ran
+  [ -s "$pidfile" ] || fail "the hanging list never started"
+  ! kill -0 "$(cat "$pidfile")" 2>/dev/null || fail "agy models' child was left running"
+}
+
 @test "agy models: with no model set, agy doesn't need the list" {
   agy_env
   MOCK_MODELS=something-else REX_PAIR_REVIEWER=agy cr_start rev-agm-0005

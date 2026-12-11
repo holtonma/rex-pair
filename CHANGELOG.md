@@ -16,7 +16,7 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 - The agy reviewers check their model against `agy models`: `doctor` warns, `open` refuses,
   and a fallback chain skips a reviewer whose model agy doesn't list. If agy can't list its
-  models, the check doesn't refuse.
+  models, or takes more than 10 seconds, the check doesn't refuse.
 - The `agy` reviewer now reviews a repo that keeps only agent skills in `.agents/skills`
   (`SKILL.md` and `.md`/`.txt` reference files, as openspec does). Anything else in an agy
   config folder still refuses, and the message now names the file: an `mcp_config.json`
