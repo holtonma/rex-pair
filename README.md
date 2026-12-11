@@ -174,6 +174,70 @@ Greenlight needs the hook that `rex-pair install` adds; `open --greenlight` refu
 without it. `rex-pair status` in a terminal shows the ordinary gate, so after 4 HOLD rounds
 it can say "open" while a greenlight session's gate still blocks.
 
+## Release-train lanes (planned)
+
+> Not built yet. This is the agreed design for
+> [#42](https://github.com/holtonma/rex-pair/issues/42), which builds on
+> [hopper#21](https://github.com/holtonma/hopper/issues/21) (lane selection) and
+> [hopper#17](https://github.com/holtonma/hopper/issues/17) (the conductor). See
+> [hopper's docs/conductor.md](https://github.com/holtonma/hopper/blob/main/docs/conductor.md)
+> for trains themselves.
+
+A **lane** is a greenlight session that keeps going: it takes one item after another, with
+no `--max`, and leaves each as a reviewed PR. A **conductor** session merges ready PRs
+(**cars**) in trains and deploys them. Lanes never merge, deploy or run a `hopper train`
+command that changes anything.
+
+### How a lane works
+
+| Step | What happens | Who does it |
+|---|---|---|
+| Start | `open --greenlight --lane N` gives a session named `lane-<repo>-<n>`. The count, reviewer and fallback come from `lanes` in the repo's `.hopper/conductor.json`. | `rex-pair open`, `hopper train settings` |
+| Pick | Bumped cars first, then the queue, then `ready-for-claude`, then other unblocked items by hopper priority. Skips `needs-owner`, `owner-task`, `store-release`, `wontfix` and Needs you. The claim is locked, so two lanes never take the same item. | `hopper lane next --claim` |
+| Ready check | Before planning: is the goal clear, can the code locations be found, and is there no blocking owner question? If not, it parks with its questions and recommended answers. A bumped item skips this and works from the bump comment. | the lane |
+| Plan | An issue gets a plan. A PR item (a Dependabot bump, say) gets a car brief: what changed upstream, breaking changes, what code uses it, what to test. A major bump parks for the owner. Review to SHIP, as in greenlight. | the lane, the reviewer |
+| Work | A fresh branch from the default branch. A PR item, or an issue with an open PR, uses the PR's own head branch. | `hopper worktree` |
+| Audit | Commit, then a diff audit to SHIP at the PR's exact head. | the lane, the reviewer |
+| Hand off | Open the PR (or push to the PR item's branch), then `hopper done`. In review plus the review records make it a ready car; nothing extra is written on the PR. | the lane; `hopper train check` reads it |
+| Next | The review pane waits until the Claude pane is idle, then sends `/clear` and the next item, so each item starts with a clean context. | the review pane |
+
+### When a lane waits instead of parking
+
+| Situation | What the lane does |
+|---|---|
+| One reviewer hits a usage limit | The round reruns on the next fallback reviewer, as in greenlight. |
+| Every reviewer is at its limit | It waits until the earliest reset, then resumes with the first reviewer. It parks as Needs you only when the wait would be over about 12 hours or no reset time can be read. |
+
+### Duet prep, when there is one
+
+Duet prep is optional: it orders items, and it never blocks one. A lane works the same with
+no prep at all.
+
+| Part | How a lane uses it |
+|---|---|
+| Finding it | The newest comment whose first line is `Duet prep:` or `Duet prep (supersedes the one from YYYY-MM-DD):`. The author doesn't help, since preps post as the owner. Older preps are history. |
+| `Planned at: <sha>` | If main has moved since, recheck paths before relying on them. |
+| Labels | `duet-reviewed` means a prep exists, with one verdict: `ready-for-claude` or `needs-owner`. |
+| Goal, In scope / Out of scope | The spec. |
+| Owner answers | Override the prep wherever they differ. |
+| Defaultable questions | Use the stated default unless an owner answer overrides it. |
+| Blocking questions | Don't build what they block until answered; slices marked as able to start now are fine. |
+| Where it lives, Acceptance checks, Overlaps | Check them first: they were true at the `Planned at` commit. |
+| Size, Risks | Advisory. Hard rules still hold. |
+| Prep and code disagree | The code on main wins; the PR says so. |
+
+### Comments between lanes, the conductor and the owner
+
+Everyone posts as the owner, so the first line says who wrote it.
+
+| First line | Written by | Meaning |
+|---|---|---|
+| `Duet prep:` | Duet | A prep (see above). |
+| `Owner answer:` | the owner, or the conductor's desk for the owner | An owner answer. So is any other owner comment newer than the prep that doesn't start with one of these markers. |
+| `Lane park:` | a lane | The item is Needs you, with questions and recommended answers. Never an owner answer. |
+| `Train bump:` | the conductor | The car conflicted, failed the train's tests or CI, or a train review named it. The item is back in Todo at the front of the queue, and the PR stays open. The lane merges main into the branch (never a rebase), fixes it, audits again at the new head with `--diff --base <new merge-base>`, and runs `hopper done` again. The plan's SHIP stands unless the fix changes the plan. |
+| `Train revert:` | the conductor | A train failed verification and was reverted, maybe through no fault of this car. An issue car goes back to Todo: a new branch, the change reapplied, a new PR with the next review ID. A PR car (Dependabot) goes to Done, and the bump is left to Dependabot or the owner. |
+
 ## Status line
 
 `rex-pair statusline` prints one line about this session's review for Claude Code's status
