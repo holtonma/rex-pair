@@ -9,7 +9,29 @@
 #   MOCK_RESULT_ERROR   end with a result of status ERROR carrying this message, exit 1
 #   MOCK_RESULT_ERROR_NOMSG end with a result of status ERROR and no message, exit 0
 #   MOCK_JUNK_LINE      print this non-JSON line on stdout before the result
+#   MOCK_ERROR_MODEL    MOCK_RESULT_ERROR applies only to a run with this --model
+#   MOCK_MODELS         `agy models` lists these ids (one per line) instead of the default
+#   MOCK_MODELS_FAIL    `agy models` fails (exit 1)
+#   MOCK_MODELS_HANG    `agy models` hangs, with a child; its pid goes in MOCK_MODELS_PIDFILE
 set -u
+
+# `agy models` is a check, not a review: never logged.
+if [ "${1:-}" = models ]; then
+  printf 'Fetching available models...\n' >&2
+  [ -z "${MOCK_MODELS_FAIL:-}" ] || exit 1
+  if [ -n "${MOCK_MODELS_HANG:-}" ]; then
+    sleep 300 &
+    [ -z "${MOCK_MODELS_PIDFILE:-}" ] || printf '%s\n' "$!" >"$MOCK_MODELS_PIDFILE"
+    wait
+    exit 0
+  fi
+  list="${MOCK_MODELS-gemini-4-neon-medium
+gemini-4-neon-high
+claude-opus-5-5-medium
+claude-opus-5-5-high}"
+  printf '%s\n' "$list" | awk 'NF { printf "%s\tModel %s\n", $0, $0 }'
+  exit 0
+fi
 
 if [ "${1:-}" = --help ]; then
   flags="--add-dir --conversation --effort --input-format --model --output-format --print -p --resume --sandbox --settings --mode --dangerously-skip-permissions"
@@ -18,11 +40,12 @@ if [ "${1:-}" = --help ]; then
   exit 0
 fi
 
-resume=""
+resume="" model=""
 args=("$@")
 i=0
 while [ "$i" -lt "${#args[@]}" ]; do
   [ "${args[$i]}" = --conversation ] && resume="${args[$((i + 1))]}"
+  [ "${args[$i]}" = --model ] && model="${args[$((i + 1))]}"
   i=$((i + 1))
 done
 
@@ -73,7 +96,7 @@ fi
 [ "${MOCK_SLEEP:-0}" != 0 ] && sleep "$MOCK_SLEEP"
 [ -n "${MOCK_JUNK_LINE:-}" ] && printf '%s\n' "$MOCK_JUNK_LINE"
 
-if [ -n "${MOCK_RESULT_ERROR:-}" ]; then
+if [ -n "${MOCK_RESULT_ERROR:-}" ] && { [ -z "${MOCK_ERROR_MODEL:-}" ] || [ "$model" = "$MOCK_ERROR_MODEL" ]; }; then
   jq -cn --arg c "$conv" --arg m "$MOCK_RESULT_ERROR" '{event: "result", result: {conversation_id: $c, status: "ERROR", response: "", error: $m, finished_reason: "error"}}'
   exit "${MOCK_EXIT:-1}"
 fi

@@ -81,12 +81,12 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
     paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_PROGRAM_STATUS=$REX_PAIR_PROGRAM_STATUS")
   # Each reviewer's model and effort, checked here so a bad one stops open before rex.
   local v
-  for v in REX_PAIR_AGY_MODEL REX_PAIR_CODEX_MODEL REX_PAIR_CLAUDE_MODEL; do
+  for v in REX_PAIR_AGY_MODEL REX_PAIR_AGY_CLAUDE_MODEL REX_PAIR_CODEX_MODEL REX_PAIR_CLAUDE_MODEL; do
     [ -n "${!v:-}" ] || continue
     reviewer_opt_check "$v" "${!v}" model
     paneenv=(${paneenv[@]+"${paneenv[@]}"} "$v=${!v}")
   done
-  for v in REX_PAIR_AGY_EFFORT REX_PAIR_CODEX_EFFORT REX_PAIR_CLAUDE_EFFORT; do
+  for v in REX_PAIR_AGY_EFFORT REX_PAIR_AGY_CLAUDE_EFFORT REX_PAIR_CODEX_EFFORT REX_PAIR_CLAUDE_EFFORT; do
     [ -n "${!v:-}" ] || continue
     reviewer_opt_check "$v" "${!v}" effort low medium high xhigh max
     paneenv=(${paneenv[@]+"${paneenv[@]}"} "$v=${!v}")

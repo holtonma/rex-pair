@@ -317,6 +317,46 @@ runjson() { jq -r "$2" "$(run_dir "$1")/run.json"; }
   assert_equal "$(status_of rev-ch-0003 reviewer round-3)" claude
 }
 
+# agy-claude: agy on its other quota. A limit on agy's Gemini model counts only agy as used.
+@test "chain: a Gemini limit on agy moves the review to agy-claude, on a Claude model" {
+  REX_PAIR_REVIEWER=agy REX_PAIR_AGY_MODEL=gemini-4-neon-medium MOCK_VERDICT=HOLD cr_start rev-ch-agc1
+  assert_success
+  REX_PAIR_AGY_MODEL=gemini-4-neon-medium REX_PAIR_FALLBACK=agy-claude,codex,claude \
+    MOCK_RESULT_ERROR="$LIMIT" MOCK_ERROR_MODEL=gemini-4-neon-medium MOCK_VERDICT=SHIP cr_round rev-ch-agc1
+  assert_success
+  assert_output --partial 'fallback usage limit on agy: rerunning as round 3 on agy-claude'
+  assert_equal "$(status_of rev-ch-agc1 outcome round-2)" failed
+  assert_equal "$(status_of rev-ch-agc1 reviewer round-3)" agy-claude
+  assert_equal "$(status_of rev-ch-agc1 model round-3)" claude-opus-5-5-medium
+  assert_equal "$(status_of rev-ch-agc1 verdict round-3)" SHIP
+  assert_equal "$(runjson rev-ch-agc1 '[.switches[] | "\(.from)>\(.to)@\(.before)"] | join(" ")')" \
+    'agy>agy-claude@round-3'
+  # The third agy call is agy-claude's, on the Claude model.
+  run awk '/^--- call$/ { c++ } c == 3 && /^arg=/ { sub(/^arg=/, ""); print }' "$MOCK_LOG"
+  assert_line claude-opus-5-5-medium
+  refute_line gemini-4-neon-medium
+}
+
+@test "chain: limits on both agy quotas go on to codex" {
+  REX_PAIR_REVIEWER=agy MOCK_VERDICT=HOLD cr_start rev-ch-agc2
+  REX_PAIR_FALLBACK=agy-claude,codex,claude MOCK_RESULT_ERROR="$LIMIT" MOCK_VERDICT=SHIP cr_round rev-ch-agc2
+  assert_success
+  assert_output --partial 'fallback usage limit on agy: rerunning as round 3 on agy-claude'
+  assert_output --partial 'fallback usage limit on agy-claude: rerunning as round 4 on codex'
+  assert_equal "$(status_of rev-ch-agc2 reviewer round-4)" codex
+  assert_equal "$(runjson rev-ch-agc2 '[.switches[] | "\(.from)>\(.to)"] | join(" ")')" \
+    'agy>agy-claude agy-claude>codex'
+}
+
+@test "chain: agy-claude is skipped as unavailable when agy doesn't list its model" {
+  REX_PAIR_REVIEWER=agy MOCK_VERDICT=HOLD cr_start rev-ch-agc3
+  MOCK_MODELS=gemini-4-neon-medium REX_PAIR_FALLBACK=agy-claude,codex,claude MOCK_RESULT_ERROR="$LIMIT" \
+    MOCK_VERDICT=SHIP cr_round rev-ch-agc3
+  assert_success
+  assert_output --partial "agy-claude is unavailable (REX_PAIR_AGY_CLAUDE_MODEL is claude-opus-5-5-medium, which agy doesn't list"
+  assert_equal "$(status_of rev-ch-agc3 reviewer round-3)" codex
+}
+
 @test "chain: an audit walks the list too, keeping its base" {
   REX_PAIR_REVIEWER=agy MOCK_VERDICT=SHIP cr_start rev-ch-0004
   base="$(git -C "$TREPO" rev-parse HEAD)"

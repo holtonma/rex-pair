@@ -42,6 +42,9 @@ REVIEWER_MODEL="${REX_PAIR_AGY_MODEL:-}"
 # shellcheck disable=SC2034
 REVIEWER_EFFORT="${REX_PAIR_AGY_EFFORT:-}"
 REVIEWER_EFFORTS="low medium high xhigh max"
+# The variables REVIEWER_MODEL and REVIEWER_EFFORT come from, for messages (agy-claude.sh
+# sets its own).
+AGY_MODEL_VAR=REX_PAIR_AGY_MODEL AGY_EFFORT_VAR=REX_PAIR_AGY_EFFORT
 
 AGY_SETTINGS='{"toolPermission":"request-review","enableTerminalSandbox":true,"allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)","unsandboxed(*)"]}}'
 # The folders agy reads agent config from (rules, MCP servers, hooks, plugins, agents).
@@ -115,9 +118,9 @@ agy_config_dir_check() { # DIR WHAT
 
 reviewer_check() {
   local bin h flag flags="--print --input-format --output-format --settings --sandbox --add-dir --conversation"
-  reviewer_opt_check REX_PAIR_AGY_MODEL "$REVIEWER_MODEL" model
+  reviewer_opt_check "$AGY_MODEL_VAR" "$REVIEWER_MODEL" model
   # shellcheck disable=SC2086 # the list is a fixed literal
-  reviewer_opt_check REX_PAIR_AGY_EFFORT "$REVIEWER_EFFORT" effort $REVIEWER_EFFORTS
+  reviewer_opt_check "$AGY_EFFORT_VAR" "$REVIEWER_EFFORT" effort $REVIEWER_EFFORTS
   [ -n "$REVIEWER_MODEL" ] && flags="$flags --model"
   [ -n "$REVIEWER_EFFORT" ] && flags="$flags --effort"
   bin="$(reviewer_bin)"
@@ -129,7 +132,55 @@ reviewer_check() {
   agy_user_check
   # The repo a review reads (open sets it), so a fallback chain skips agy before the round.
   [ -z "${REX_PAIR_REPO:-}" ] || agy_folder_check "$REX_PAIR_REPO" repo
+  # Last: the safety checks above need no network.
+  [ -z "$REVIEWER_MODEL" ] || agy_model_check "$bin"
   return 0
+}
+
+# `agy models` fetches over the network, so it gets 10 seconds (REX_PAIR_TEST_AGY_MODELS_WAIT
+# in tests). It runs in its own process group, killed whole when time runs out, and writes to
+# a temp file, so nothing it leaves behind can hold a pipe open. Fails on timeout or error.
+agy_models() { # BIN
+  (
+    limit="${REX_PAIR_TEST_AGY_MODELS_WAIT:-10}"
+    case "$limit" in '' | *[!0-9]*) limit=10 ;; esac
+    tmp="$(mktemp "${TMPDIR:-/tmp}/rex-pair-agy-models.XXXXXX")" || exit 1
+    set -m
+    "$1" models </dev/null >"$tmp" 2>/dev/null &
+    pid=$!
+    set +m
+    i=0
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ "$i" -ge $((limit * 10)) ]; then
+        kill -TERM -- "-$pid" 2>/dev/null
+        sleep 0.2
+        kill -KILL -- "-$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        rm -f "$tmp"
+        exit 1
+      fi
+      sleep 0.1
+      i=$((i + 1))
+    done
+    wait "$pid" || {
+      rm -f "$tmp"
+      exit 1
+    }
+    cat "$tmp"
+    rm -f "$tmp"
+  )
+}
+
+# The model must be one `agy models` lists (its first column; "Fetching..." goes to stderr).
+# If agy can't list them (offline, slow, an older agy), don't refuse: the run reports its own
+# error.
+agy_model_check() { # BIN
+  local out
+  out="$(agy_models "$1")" || return 0
+  out="$(printf '%s\n' "$out" | awk -F'\t' 'NF { print $1 }')"
+  [ -n "$out" ] || return 0
+  printf '%s\n' "$out" | grep -Fxq -- "$REVIEWER_MODEL" ||
+    die "$AGY_MODEL_VAR is $(clean_text "$REVIEWER_MODEL"), which agy doesn't list. Run agy models to see them."
 }
 
 # The prompt arrives on stdin and leaves as one stream-json input message: a fixed script,

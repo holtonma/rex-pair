@@ -1,6 +1,6 @@
 #!/bin/bash
 # Live smoke test against a real reviewer CLI (uses your login and some quota; not in CI):
-#   make smoke REVIEWER=codex|claude|agy
+#   make smoke REVIEWER=codex|claude|agy|agy-claude
 #
 # agy needs a one-time interactive sign-in (run agy once). Set REX_PAIR_<REVIEWER>_MODEL
 # or _EFFORT to check that the reviewer's CLI accepts them.
