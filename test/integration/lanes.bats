@@ -300,14 +300,31 @@ lane_bg() { # FALLBACK REVIEW-ARGS...
   assert_line 'reviewer: codex'
 }
 
-@test "limit wait: a fresh wait for the next round says so when the pane's command ended" {
+@test "limit wait: after the waiting pane ended, a fresh wait reports a round retried by hand" {
   lane_bg none --start --run lane-lw-0009
   assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
   kill "$BG"
   wait "$BG" || true
-  REX_PAIR_WAIT_TIMEOUT=60 cr_wait --run lane-lw-0009 --round 2
-  assert_failure
-  assert_line 'rex-pair: the limit wait for round 2 stopped (its review pane command ended).'
+  # The retry runs on claude, not the reviewer the wait named. It is held after taking the
+  # lock, before round 2's status exists, while the fresh wait starts.
+  rm -f "$PAUSE"/*.reached "$PAUSE"/*.go
+  REX_PAIR_TEST_PAUSE=lock-taken REX_PAIR_TEST_PAUSE_DIR="$PAUSE" \
+    "$CR" review --run lane-lw-0009 --reviewer claude -- "$PLAN" >"$BATS_TEST_TMPDIR/retry.out" 2>&1 3>&- &
+  RP=$!
+  assert wait_for 30 test -e "$PAUSE/lock-taken.reached"
+  assert [ ! -e "$(run_dir lane-lw-0009)/round-2.status.json" ]
+  REX_PAIR_WAIT_TIMEOUT=30 "$CR" wait --run lane-lw-0009 --round 2 -- "$PLAN" >"$BATS_TEST_TMPDIR/w.out" 2>&1 3>&- &
+  WP=$!
+  sleep 2 # the wait is past its start before the retry goes on
+  : >"$PAUSE/lock-taken.go"
+  wait "$RP"
+  code=0
+  wait "$WP" || code=$?
+  run cat "$BATS_TEST_TMPDIR/w.out"
+  assert_equal "$code" 0
+  refute_output --partial 'limit'
+  assert_line 'reviewer: claude'
+  assert_line 'verdict: SHIP'
 }
 
 @test "limit wait: an audit waits too, keeping its base" {

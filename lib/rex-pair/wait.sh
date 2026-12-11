@@ -100,10 +100,13 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
   case "$fb_limit" in '' | *[!0-9]*) fb_limit=60 ;; esac
   fb_max="$fb_limit"
   # Waited for afresh while the pane still waits out a limit for this round (the round
-  # before it named it): follow it just as if this wait had seen that round end.
+  # before it named it, and its runner is alive): follow it just as if this wait had seen
+  # that round end. With the runner gone, the round is someone else's (a retry by hand):
+  # wait for it as for any other.
   local prev="$rd/$kind-$((n - 1)).status.json"
   if [ "$n" -gt 1 ] && [ ! -e "$rd/$kind-$n.status.json" ] &&
-    [ "$(jq -r '.limit_wait.next // empty' "$prev" 2>/dev/null)" = "$n" ]; then
+    [ "$(jq -r '.limit_wait.next // empty' "$prev" 2>/dev/null)" = "$n" ] &&
+    id_alive "$(round_runner_id "$rd/$kind-$((n - 1))")"; then
     lw_until="$(jq -r '.limit_wait.until_epoch // empty | numbers | floor' "$prev" 2>/dev/null)"
     case "$lw_until" in '' | *[!0-9]*) lw_until="$(date +%s)" ;; esac
     fb="$(jq -r '.limit_wait.reviewer // empty' "$prev" 2>/dev/null)"
