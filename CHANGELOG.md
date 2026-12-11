@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Release-train lanes: `rex-pair open --greenlight --lane N` starts a greenlight session that
+  keeps taking items in one repo, with its reviewer and fallback from `lanes` in the repo's
+  `.hopper/conductor.json` and a session named `lane-<repo>-<n>`. After each item Claude runs
+  `rex-pair handoff` in the review pane, which waits for Claude's pane to be idle and for
+  `hopper lane next` to have an item, then sends `/clear` and the lane prompt. The rule
+  covers ready checks, PR items (car briefs, major bumps park), train bumps and reverts. In
+  a lane, a round that hits a usage limit with no fallback left waits for the earliest
+  reset (up to 12 hours, 3 times per review) and reruns itself; `wait` follows it and
+  `summary` records it. ([#42](https://github.com/holtonma/rex-pair/issues/42))
 - An `agy-claude` reviewer: agy on a Claude model (`REX_PAIR_AGY_CLAUDE_MODEL`, default
   `claude-opus-5-5-medium`), which uses agy's separate Claude quota. With
   `REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,claude`, a review that hits agy's

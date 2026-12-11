@@ -10,8 +10,8 @@
 # The codex-review (v5) variables: removed from both panes.
 LEGACY_ENV_UNSET=(-u CODEX_REVIEW -u CODEX_REVIEW_SESSION -u CODEX_REVIEW_PANE -u CODEX_REVIEW_REPO)
 
-cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback LIST|none] [--max N]] [-- CLAUDE-ARGS...]
-  local repo="" reviewer="${REX_PAIR_REVIEWER:-codex}"
+cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback LIST|none] [--max N] | --greenlight --lane N] [-- CLAUDE-ARGS...]
+  local repo="" reviewer="${REX_PAIR_REVIEWER:-codex}" has_reviewer=0 lane=""
   local claude_args=() green=0 fallback="" max="" sname="" has_sname=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -19,6 +19,12 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
         [ $# -ge 2 ] || die "--reviewer needs a name: $(available_reviewers)."
         shift
         reviewer="$1"
+        has_reviewer=1
+        ;;
+      --lane)
+        [ $# -ge 2 ] || die "--lane needs a lane number (1-20)."
+        shift
+        lane="$1"
         ;;
       --name)
         [ $# -ge 2 ] || die "--name needs a session name, e.g. --name myrepo-feature."
@@ -52,17 +58,38 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
   done
   need_basics
   command -v rex >/dev/null 2>&1 || die "the rex command is not on PATH. Install Rex first: https://www.superlogical.com/rex"
+  local fbsrc=--fallback
+  if [ -n "$lane" ]; then
+    [ "$green" = 1 ] || die "--lane only works with --greenlight."
+    [ -z "$max" ] || die "a lane has no --max: it keeps taking items."
+    [ "$has_reviewer" = 0 ] && [ -z "$fallback" ] ||
+      die "a lane's reviewer and fallback come from lanes in .hopper/conductor.json; drop --reviewer and --fallback."
+    [ "$has_sname" = 0 ] || die "a lane's session is named lane-<repo>-<n>; drop --name."
+    case "$lane" in '' | *[!0-9]* | 0*) die "--lane must be a lane number from 1 to 20: $lane" ;; esac
+    { [ "${#lane}" -le 2 ] && [ "$lane" -le 20 ]; } || die "--lane must be a lane number from 1 to 20: $lane"
+    repo="$(cd -P "${repo:-.}" 2>/dev/null && pwd -P)" || die "no such folder: ${repo:-.}"
+    lane_settings "$repo" "$lane"
+    reviewer="$LANE_REVIEWER" fallback="$LANE_FALLBACK" fbsrc=".hopper/conductor.json lanes.fallback"
+    session_name_check "$LANE_NAME"
+    has_sname=1 sname="$LANE_NAME"
+    claude_name_clash ${claude_args[@]+"${claude_args[@]}"}
+    claude_args=(--name "$OPEN_NAME" ${claude_args[@]+"${claude_args[@]}"} "$LANE_PROMPT")
+  fi
   load_reviewer "$reviewer"
   reviewer_check
-  if [ "$has_sname" = 1 ]; then
+  if [ "$has_sname" = 1 ] && [ -z "$lane" ]; then
     session_name_check "$sname"
     claude_name_clash ${claude_args[@]+"${claude_args[@]}"}
     claude_args=(--name "$OPEN_NAME" ${claude_args[@]+"${claude_args[@]}"})
   fi
   local greenenv=()
   if [ "$green" = 1 ]; then
-    greenlight_setup "$reviewer" "$fallback" "$max"
-    greenenv=(REX_PAIR_GREENLIGHT=1 "REX_PAIR_FALLBACK=$GL_FALLBACK" "REX_PAIR_GREENLIGHT_MAX=$GL_MAX")
+    greenlight_setup "$reviewer" "$fallback" "$max" "$fbsrc"
+    if [ -n "$lane" ]; then
+      greenenv=(REX_PAIR_GREENLIGHT=1 "REX_PAIR_FALLBACK=$GL_FALLBACK" "REX_PAIR_LANE=$lane" "REX_PAIR_LANE_REPO=$LANE_REPO")
+    else
+      greenenv=(REX_PAIR_GREENLIGHT=1 "REX_PAIR_FALLBACK=$GL_FALLBACK" "REX_PAIR_GREENLIGHT_MAX=$GL_MAX")
+    fi
     # Unattended plan approval needs auto mode for the other tools, never a bypass.
     greenlight_mode_check ${claude_args[@]+"${claude_args[@]}"}
     [ "$GL_HAS_MODE" = 1 ] || claude_args=(--permission-mode auto ${claude_args[@]+"${claude_args[@]}"})
@@ -103,6 +130,7 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
   # REX_PAIR_FALLBACK. It always gets the fallback open resolved, none included, so a
   # ${VAR:-default} line in the pane's shell profile can't replace it. With greenlight,
   # that's GL_FALLBACK; otherwise REX_PAIR_FALLBACK, checked, when it is set.
+  [ -n "$lane" ] && paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_LANE=$lane" "REX_PAIR_LANE_REPO=$LANE_REPO")
   if [ "$green" = 1 ]; then
     paneenv=(${paneenv[@]+"${paneenv[@]}"} "REX_PAIR_FALLBACK=$GL_FALLBACK")
   elif [ -n "${REX_PAIR_FALLBACK:-}" ]; then
@@ -129,7 +157,10 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
     die "rex split failed; the review pane is open in session $sid, but Claude isn't."
 
   printf 'rex-pair: Rex session %s: Claude on the left, the %s review pane on the right.\n' "$name" "$reviewer"
-  if [ "$green" = 1 ]; then
+  if [ -n "$lane" ]; then
+    printf 'rex-pair: lane %s of %s (reviewer %s, fallback %s); it keeps taking items.\n' \
+      "$lane" "$LANE_REPO" "$reviewer" "$(fallback_words "$GL_FALLBACK")"
+  elif [ "$green" = 1 ]; then
     printf 'rex-pair: greenlight on (fallback %s, up to %s issues).\n' "$(fallback_words "$GL_FALLBACK")" "$GL_MAX"
   fi
   rex "do" session.select session_id="$sid" >/dev/null 2>&1 ||
@@ -138,7 +169,7 @@ cmd_open() { # [REPO] [--reviewer NAME] [--name NAME] [--greenlight [--fallback 
 
 # Greenlight's settings, all checked before Rex is touched. Sets GL_FALLBACK and GL_MAX.
 GL_FALLBACK="" GL_MAX="" GL_HAS_MODE=0
-greenlight_setup() { # REVIEWER FALLBACK MAX
+greenlight_setup() { # REVIEWER FALLBACK MAX [SOURCE]
   install_paths
   { [ -f "$SETTINGS" ] && settings_has_approve_hook "$SETTINGS"; } ||
     die "greenlight needs the plan-approval hook in $SETTINGS: run $(sh_quote "$REX_PAIR_SELF") install (or ./install.sh) first."
@@ -146,7 +177,7 @@ greenlight_setup() { # REVIEWER FALLBACK MAX
   case "$GL_MAX" in '' | *[!0-9]* | 0*) die "--max must be a number of issues from 1 to 20: $GL_MAX" ;; esac
   { [ "${#GL_MAX}" -le 2 ] && [ "$GL_MAX" -le 20 ]; } || die "--max must be a number of issues from 1 to 20: $GL_MAX"
   # --fallback first; then REX_PAIR_FALLBACK from the environment, checked; then a default.
-  local src=--fallback
+  local src="${4:---fallback}"
   GL_FALLBACK="$2"
   if [ -z "$GL_FALLBACK" ] && [ -n "${REX_PAIR_FALLBACK:-}" ]; then
     GL_FALLBACK="$(fallback_without "$1" "$REX_PAIR_FALLBACK")" src=REX_PAIR_FALLBACK

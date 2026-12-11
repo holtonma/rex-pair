@@ -2,7 +2,9 @@
 # A stand-in for the rex CLI, for `rex-pair open`. Records each call's argv in MOCK_LOG
 # (one "--- rex" line, then one argument per line) and answers like the real one:
 #   MOCK_REX_NEW_OUT   what `rex new --json` prints (default: a session with one block)
-#   MOCK_REX_FAIL      a subcommand (new | split | do) that fails
+#   MOCK_REX_FAIL      a subcommand (new | split | do | send | block) that fails
+#   MOCK_REX_STATUS    a file of program states, one per line, for `block call ... program_status`:
+#                      each call takes one (the last repeats); "none" answers with no records
 set -u
 if [ -n "${MOCK_LOG:-}" ]; then
   {
@@ -14,5 +16,20 @@ fi
 default='{"session_id":"session:s1","initial_windows":[{"block_ids":["block:review"]}]}'
 case "${1:-}" in
   new) printf '%s\n' "${MOCK_REX_NEW_OUT-$default}" ;;
+  block)
+    f="${MOCK_REX_STATUS:-}"
+    st=idle
+    if [ -n "$f" ] && [ -s "$f" ]; then
+      st="$(head -n 1 "$f")"
+      if [ "$(wc -l <"$f" | tr -d ' ')" -gt 1 ]; then
+        tail -n +2 "$f" >"$f.tmp" && mv -f "$f.tmp" "$f"
+      fi
+    fi
+    if [ "$st" = none ]; then
+      printf '{"records":[]}\n'
+    else
+      printf '{"records":[{"state":"%s","app":"claude-code","updated_at":"2026-01-01T00:00:00Z"},{"id":"sub","state":"idle","updated_at":"2026-01-01T00:00:00Z"}]}\n' "$st"
+    fi
+    ;;
 esac
 exit 0

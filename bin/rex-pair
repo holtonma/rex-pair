@@ -47,6 +47,8 @@ unset _p _t
 . "$LIB_DIR/wait.sh"
 # shellcheck source=../lib/rex-pair/open.sh
 . "$LIB_DIR/open.sh"
+# shellcheck source=../lib/rex-pair/lane.sh
+. "$LIB_DIR/lane.sh"
 # shellcheck source=../lib/rex-pair/status.sh
 . "$LIB_DIR/status.sh"
 # shellcheck source=../lib/rex-pair/summary.sh
@@ -93,6 +95,10 @@ Usage:
   rex-pair open [REPO] [--name NAME] --greenlight [--fallback LIST|none] [--max N] [-- CLAUDE-ARGS...]
                                               the same, run unattended: see "Greenlight mode" in
                                               the README (never merges or releases)
+  rex-pair open [REPO] --greenlight --lane N [-- CLAUDE-OPTIONS...]
+                                              a release-train lane: greenlight that keeps taking
+                                              items; reviewer and fallback from the repo's
+                                              .hopper/conductor.json; session lane-<repo>-<n>
   rex-pair doctor                             check the install; say how to fix problems
   rex-pair status [--json] [--limit N] [-- PLAN]
                                               what each review is doing, and the gate's decision
@@ -114,6 +120,9 @@ Usage:
                                               wait for that round or audit; print how it ended
   rex-pair next --run RUN (--round | --audit) -- PLAN
                                               the number the next round or audit will get
+  rex-pair handoff --session SESSION --pane BLOCK
+                                              in a lane's review pane: when Claude's pane is idle
+                                              and hopper has an item, send /clear and the lane prompt
   rex-pair dir -- PLAN                        print the folder holding PLAN's reviews
   rex-pair check [--dry-run] -- PLAN          what the ExitPlanMode gate would decide (exit 0 / 2);
                                               --dry-run also shows it relocks if PLAN is edited
@@ -153,6 +162,12 @@ Environment:
                          reviewer in this list (like codex,claude) that the review hasn't used
                          (open checks it and passes it on; open --greenlight --fallback sets it)
   REX_PAIR_GREENLIGHT_MAX  issues a greenlight session handles (open --max sets it)
+  REX_PAIR_LANE          the lane number (open --lane sets it); in the review pane it also
+                         turns on waiting for a usage-limit reset when no reviewer is left
+  REX_PAIR_LANE_REPO     the lane's OWNER/REPO (open --lane sets it)
+  REX_PAIR_LANE_POLL     seconds between checks for a new item in handoff (default 600)
+  REX_PAIR_LANE_MAX_WAIT longest usage-limit wait in a lane, in seconds (default 43200)
+  REX_PAIR_HANDOFF_IDLE  seconds handoff waits for Claude's pane to go idle (default 1800)
   REX_PAIR_PROGRAM_STATUS  tell Rex the review pane's state (working, done, error):
                          auto (in a Rex pane on a terminal), always, never
 EOF
@@ -226,6 +241,7 @@ cmd_review() {
     printf 'rex-pair: review %s of %s (reviewer: %s)\n  files: %s\n' "$run" "$(clean_text "$REAL")" "$reviewer" "$PLANDIR/runs/$run"
     run_round "$run" round || rc=$?
     review_fallback "$run" round
+    review_limit_wait "$run" round
     return "$rc"
   fi
 
@@ -252,6 +268,7 @@ cmd_review() {
   fi
   run_round "$run" "$mode" "$base" || rc=$?
   review_fallback "$run" "$mode"
+  review_limit_wait "$run" "$mode"
   return "$rc"
 }
 
@@ -277,6 +294,39 @@ review_fallback() { # RUN round|diff
   [ "$2" = diff ] && args=(review --diff --base "$BASE")
   exec env "REX_PAIR_SWITCH_REASON=usage limit" \
     "$REX_PAIR_SELF" "${args[@]}" --run "$1" --reviewer "$FALLBACK_TO" -- "$REAL"
+}
+
+# In a lane, after a round that hit a usage limit with no fallback left and a reset time
+# in reach (see limit_wait_decide): sleep until then, without the lock, and run the next
+# round on the reviewer that resumes, in this same review. If another round ran meanwhile,
+# it stops instead. Ctrl-C ends the wait; `wait` then says it stopped.
+review_limit_wait() { # RUN round|diff
+  [ -n "$LIMIT_WAIT_TO" ] || return 0
+  trap - EXIT INT TERM HUP
+  local until="$LIMIT_WAIT_UNTIL" want=$((N + 1)) left cap="${REX_PAIR_TEST_LIMIT_SLEEP:-}" slept=0
+  case "$cap" in *[!0-9]*) cap="" ;; esac
+  while :; do
+    left=$((until - $(date +%s)))
+    [ "$left" -gt 0 ] || break
+    [ -z "$cap" ] || [ "$slept" -lt "$cap" ] || break
+    [ "$left" -le 5 ] || left=5
+    [ -z "$cap" ] || [ "$left" -le $((cap - slept)) ] || left=$((cap - slept))
+    sleep "$left"
+    slept=$((slept + left))
+  done
+  test_pause limit-woke
+  take_lock
+  if [ "$(next_number "$1" "$2")" != "$want" ]; then
+    drop_lock
+    printf 'rex-pair: another %s ran during the limit wait; not resuming.\n' "$(kind_word "$2")" >&2
+    exit 1
+  fi
+  jq '.limit_waits = ((.limit_waits // 0) + 1)' "$RD/run.json" | publish "$RD/run.json"
+  drop_lock
+  local args=(review)
+  [ "$2" = diff ] && args=(review --diff --base "$BASE")
+  exec env "REX_PAIR_SWITCH_REASON=limit reset" \
+    "$REX_PAIR_SELF" "${args[@]}" --run "$1" --reviewer "$LIMIT_WAIT_TO" -- "$REAL"
 }
 
 cmd_skip() {
@@ -392,6 +442,7 @@ main() {
     open) cmd_open "$@" ;;
     wait) cmd_wait "$@" ;;
     next) cmd_next "$@" ;;
+    handoff) cmd_handoff "$@" ;;
     status) cmd_status "$@" ;;
     summary) cmd_summary "$@" ;;
     statusline) cmd_statusline ;;

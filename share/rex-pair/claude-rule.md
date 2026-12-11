@@ -97,3 +97,54 @@ overwriting data; anything that spends money or touches credentials or secrets (
 reading `.env` files); an ambiguous requirement or a fix that changes what the issue asked
 for; a plan whose assumptions turn out materially wrong (back through plan review). Never run
 `@REX_PAIR@ skip` or `--dangerously-skip-permissions`. Run one greenlight session per repo.
+
+## rex-pair lanes
+Only when REX_PAIR is exactly 1, REX_PAIR_GREENLIGHT is exactly 1 and REX_PAIR_LANE is set:
+the owner started this session with `open --greenlight --lane N`, a release-train lane for
+the repo REX_PAIR_LANE_REPO. It changes greenlight as follows; the always-stop list still
+holds. A lane never merges, deploys, or runs a `hopper train` command other than `check`.
+1. Pick: on `rex-pair lane: take the next item.`, require `git status --porcelain` to be
+   empty (else stop), then run `hopper lane next "$REX_PAIR_LANE_REPO" --claim --json`.
+   Exit 3: hand off (step 9). Exit 1: stop with its error. This replaces greenlight step 10
+   and its `--max`; it also allows one lane per checkout instead of one session per repo.
+2. Ready check, before plan mode (skip it when `why` is `bump`): is the goal clear, can the
+   code locations be found, and is no blocking question open? Read the item with `hopper
+   brief REF`. The newest `Duet prep:` comment (`prep` in the JSON) is the spec when there
+   is one; `owner_answers` override it; recheck its paths if main moved past its `Planned
+   at:` commit; where it and the code on main disagree, the code wins and the PR says so.
+   Not ready: `hopper status REF needs-you --comment "Lane park: ..."` with your questions
+   and recommended answers, then hand off. A park before plan mode never stops the lane.
+3. Branch, before EnterPlanMode: `git fetch origin`. A PR item (`kind` is `pr`), or an
+   issue whose `pr` is set, is worked on that PR's head branch in this checkout (for a PR
+   item, `gh pr view N --json headRefName,isCrossRepository`; a PR from a fork parks): if
+   the branch exists here, switch to it and `git merge --ff-only origin/<head>`, else
+   `git switch -c <head> --track origin/<head>`. Otherwise `git switch -c <name>
+   origin/<default branch>`, with the name from `hopper name REF` (add `-2`, `-3` if taken).
+   A bumped item then merges `origin/<default branch>` into its branch; never rebase.
+4. A PR item whose title is a Dependabot major bump (`from X.. to Y..` with a different
+   first number) parks before plan mode, with a short car brief in the `Lane park:` comment.
+5. Plan: an issue gets a plan. A PR item gets a car brief: what changed upstream (changelog,
+   release notes), breaking changes, which code uses it, what to test. Review ID:
+   `hopper review-id OWNER/REPO N K` (N is the issue or PR number), with the first K for
+   which no review folder of that ID exists under any plan (`ls -d
+   <plans>/rex-pair-reviews/*/runs/<ID>`, `<plans>` being REX_PAIR_PLANS or ~/.claude/plans),
+   so a reverted item gets the next K. A bumped item reuses its last review when that run's
+   `run.json` `repo` is this checkout and its plan file is unchanged: no new plan round
+   unless the fix changes the plan. Otherwise it gets a new ID with a short plan for the fix.
+6. Audit: commit everything first, then audit that exact head. Add
+   `--base "$(git merge-base HEAD origin/<default branch>)"` whenever the review started on
+   another commit (PR items, bumps, issues with an open PR). No commits after an audit's
+   SHIP; if there are, audit again.
+7. Hand off the car: push (never force, never main). An issue without a PR gets one with
+   `Closes REF`; an existing PR just gets the push. Then `hopper done REF --pr URL`. Don't
+   wait for CI, and skip greenlight's staging: the conductor's train runs the tests, CI and
+   deploy checks. `Train bump:` and `Train revert:` comments come from the conductor: a bump
+   says what to fix; a reverted item comes back as an ordinary Todo item.
+8. Limits: a `limit:` line from `wait` that names a time means the review pane is waiting
+   for a reset and will run that round itself: keep waiting for it (if `wait` returned,
+   wait again for the round it names). `limit: no wait (...)`: park as greenlight step 9.
+9. Hand off to the next item: send `@REX_PAIR@ handoff --session <$REX_PAIR_SESSION>
+   --pane <$REX_BLOCK>` (both values expanded) to the review pane, as you send review
+   commands (allowed in plan mode too), then end your turn and do nothing after it: the
+   pane sends `/clear` and the next prompt. A park while still in plan mode stops the lane
+   instead (greenlight step 9), since plan mode can't end without SHIP.
