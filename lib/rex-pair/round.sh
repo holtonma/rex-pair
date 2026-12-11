@@ -173,7 +173,7 @@ limit_reset_epoch() { # TEXT NOW
           elif at($year) < $now - 86400 then at($year + 1)
           else at($year) end),
       ($t | capture("(?i)\\b(try again|retry|resets?)(\\s+after)?\\s+in\\s+(?<p>([0-9]+(\\.[0-9]+)?\\s*[a-z]+[\\s,]*(and\\s+)?)+)")
-        | [.p | scan("(?i)([0-9]+)(?:\\.[0-9]+)?\\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\\b")
+        | [.p | scan("(?i)([0-9]+)(?:\\.[0-9]+)?\\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])")
            | (.[0] | tonumber) * (.[1] | ascii_downcase
                | if test("^d") then 86400 elif test("^h") then 3600 elif test("^m") then 60 else 1 end)]
         | select(length > 0) | $now + add),

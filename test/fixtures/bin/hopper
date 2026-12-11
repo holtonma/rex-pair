@@ -4,6 +4,7 @@
 # Its output follows hopper's docs/conductor.md at d07ee79:
 #   train settings --json   prints MOCK_HOPPER_SETTINGS ({repo, branch, settings}) and exits
 #                           MOCK_HOPPER_SETTINGS_EXIT (default 0)
+#   MOCK_HOPPER_STDERR      also written to stderr by every call
 #   lane next REPO --json   exits with the next line of the file MOCK_HOPPER_LANE_EXITS
 #                           (each call takes one; the last repeats; default 0), printing
 #                           MOCK_HOPPER_LANE_OUT on 0 and a message otherwise
@@ -14,6 +15,7 @@ if [ -n "${MOCK_LOG:-}" ]; then
     printf '%s\n' "$@"
   } >>"$MOCK_LOG"
 fi
+[ -n "${MOCK_HOPPER_STDERR:-}" ] && printf '%s\n' "$MOCK_HOPPER_STDERR" >&2
 default_item='{"ref":"o/app#7","kind":"issue","why":"queue","pr":null,"prep":null,"owner_answers":[],"claimed":false}'
 case "${1:-} ${2:-}" in
   "train settings")

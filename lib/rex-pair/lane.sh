@@ -32,10 +32,14 @@ lane_name() { # OWNER/REPO N
 # (a comma list, or none) and LANE_NAME.
 lane_settings() { # REPO-DIR N
   command -v hopper >/dev/null 2>&1 || die "a lane needs the hopper command on PATH."
-  local out code count
-  out="$(cd "$1" && hopper train settings --json 2>&1)" && code=0 || code=$?
+  local out code count errf err
+  # stdout alone is the JSON; stderr (a warning, say) is shown only when hopper fails.
+  errf="$(mktemp "${TMPDIR:-/tmp}/rex-pair-hopper.XXXXXX")" || die "cannot create a temp file."
+  out="$(cd "$1" && hopper train settings --json 2>"$errf")" && code=0 || code=$?
+  err="$(awk 'NF { print; exit }' "$errf" | cut -c 1-300)"
+  rm -f "$errf"
   [ "$code" = 0 ] ||
-    die "hopper couldn't read this repo's lane settings: $(printf '%s' "$out" | awk 'NF { print; exit }' | cut -c 1-300)"
+    die "hopper couldn't read this repo's lane settings: $(clean_text "${err:-$(printf '%s' "$out" | awk 'NF { print; exit }' | cut -c 1-300)}")"
   LANE_REPO="$(printf '%s' "$out" | jq -r '.repo // empty | strings' 2>/dev/null)"
   printf '%s' "$LANE_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
     die "unexpected output from hopper train settings: $(clean_text "$(printf '%s' "$out" | head -c 200)")"

@@ -99,6 +99,21 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
   local fb_limit="${REX_PAIR_TEST_FALLBACK_WAIT:-60}"
   case "$fb_limit" in '' | *[!0-9]*) fb_limit=60 ;; esac
   fb_max="$fb_limit"
+  # Waited for afresh while the pane still waits out a limit for this round (the round
+  # before it named it): follow it just as if this wait had seen that round end.
+  local prev="$rd/$kind-$((n - 1)).status.json"
+  if [ "$n" -gt 1 ] && [ ! -e "$rd/$kind-$n.status.json" ] &&
+    [ "$(jq -r '.limit_wait.next // empty' "$prev" 2>/dev/null)" = "$n" ]; then
+    lw_until="$(jq -r '.limit_wait.until_epoch // empty | numbers | floor' "$prev" 2>/dev/null)"
+    case "$lw_until" in '' | *[!0-9]*) lw_until="$(date +%s)" ;; esac
+    fb="$(jq -r '.limit_wait.reviewer // empty' "$prev" 2>/dev/null)"
+    lw_runner="$(round_runner_id "$rd/$kind-$((n - 1))")"
+    lhops=1
+    lw_left=$((lw_until - $(date +%s)))
+    [ "$lw_left" -ge 0 ] || lw_left=0
+    fb_max=$((lw_left + fb_limit))
+    limit=$((lw_left + limit))
+  fi
   pre="$rd/$kind-$n"
   s="$pre.status.json"
   since="$(date +%s)"
@@ -118,7 +133,7 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
       # Seen twice, a moment apart, as below: a retry that just started would clear it.
       if err="$(attempt_failed "$run" "$kind" "$n" "$since")"; then
         if [ "$seen_failure" = "$err" ]; then
-          printf 'rex-pair: fallback %s-%s on %s did not start: %s\n' "$kind" "$n" "$fb" "$err"
+          printf 'rex-pair: %s %s-%s on %s did not start: %s\n' "$(hop_word "$lw_runner")" "$kind" "$n" "$fb" "$err"
           return 1
         fi
         seen_failure="$err"
@@ -126,7 +141,7 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
         seen_failure=""
       fi
       if [ "$fb_t" -ge "$fb_max" ] || [ "$t" -ge "$limit" ]; then
-        printf 'rex-pair: fallback %s-%s on %s did not start.\n' "$kind" "$n" "$fb"
+        printf 'rex-pair: %s %s-%s on %s did not start.\n' "$(hop_word "$lw_runner")" "$kind" "$n" "$fb"
         return 1
       fi
       sleep 2
@@ -202,6 +217,11 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
     sleep 2
     t=$((t + 2))
   done
+}
+
+# How a hop that never started is named: a rerun after a limit wait, or a fallback.
+hop_word() { # LIMIT-WAIT-RUNNER
+  if [ -n "$1" ]; then printf 'limit-wait rerun'; else printf fallback; fi
 }
 
 # Print how a finished round ended; exit 0 only for a completed round with a verdict.

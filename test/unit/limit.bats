@@ -31,6 +31,8 @@ reset_of() { TZ="${2:-UTC}" limit_reset_epoch "$1" "$NOW"; }
   assert_output $((NOW + 300))
   run reset_of '429: please retry in 1h 30m'
   assert_output $((NOW + 5400))
+  run reset_of 'retry in 1h30m'
+  assert_output $((NOW + 5400))
   run reset_of 'usage limit, try again in 2 days'
   assert_output $((NOW + 2 * 86400))
 }

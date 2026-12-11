@@ -315,6 +315,9 @@ review_limit_wait() { # RUN round|diff
     slept=$((slept + left))
   done
   test_pause limit-woke
+  # Held only for the check and the count; released on any exit until the exec.
+  trap drop_lock EXIT
+  trap 'exit 130' INT TERM HUP
   take_lock
   if [ "$(next_number "$1" "$2")" != "$want" ]; then
     drop_lock
@@ -323,6 +326,7 @@ review_limit_wait() { # RUN round|diff
   fi
   jq '.limit_waits = ((.limit_waits // 0) + 1)' "$RD/run.json" | publish "$RD/run.json"
   drop_lock
+  trap - EXIT INT TERM HUP
   local args=(review)
   [ "$2" = diff ] && args=(review --diff --base "$BASE")
   exec env "REX_PAIR_SWITCH_REASON=limit reset" \

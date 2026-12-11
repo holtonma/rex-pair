@@ -66,6 +66,16 @@ cr_wait() { run "$CR" wait "$@" -- "$PLAN"; }
   assert_equal "$(printf '%s\n' "$output" | tail -n 1)" 'rex-pair lane: take the next item.'
 }
 
+@test "open --lane: a warning on hopper's stderr doesn't spoil its JSON, and shows when it fails" {
+  cr_install
+  MOCK_HOPPER_STDERR='gh: a new release is available' run "$CR" open "$TREPO" --greenlight --lane 1
+  assert_success
+  refute_output --partial 'a new release'
+  MOCK_HOPPER_STDERR='hopper: no settings on main' MOCK_HOPPER_SETTINGS_EXIT=1 run "$CR" open "$TREPO" --greenlight --lane 1
+  assert_failure
+  assert_output --partial "lane settings: hopper: no settings on main"
+}
+
 @test "open --lane: Claude options after -- come before the lane prompt" {
   cr_install
   run "$CR" open "$TREPO" --greenlight --lane 1 -- --model opus
@@ -269,6 +279,35 @@ lane_bg() { # FALLBACK REVIEW-ARGS...
   assert_line 'fallback: round 2 failed on codex (usage limit); round 3 runs on claude'
   assert_line --partial 'limit: every reviewer is at its usage limit; round 4 runs on codex at'
   assert_line 'reviewer: codex'
+}
+
+@test "limit wait: a fresh wait for the round the pane will run follows the wait" {
+  lane_bg none --start --run lane-lw-0008
+  assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
+  # Round 2 doesn't exist yet. Without the wait in round 1's status, a 2 s wait limit
+  # would give up while the pane is still asleep (held here past that limit).
+  REX_PAIR_WAIT_TIMEOUT=2 "$CR" wait --run lane-lw-0008 --round 2 -- "$PLAN" >"$BATS_TEST_TMPDIR/w.out" 2>&1 3>&- &
+  WP=$!
+  sleep 4
+  : >"$BATS_TEST_TMPDIR/reset"
+  : >"$PAUSE/limit-woke.go"
+  wait "$BG"
+  code=0
+  wait "$WP" || code=$?
+  run cat "$BATS_TEST_TMPDIR/w.out"
+  assert_equal "$code" 0
+  assert_line 'verdict: SHIP'
+  assert_line 'reviewer: codex'
+}
+
+@test "limit wait: a fresh wait for the next round says so when the pane's command ended" {
+  lane_bg none --start --run lane-lw-0009
+  assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
+  kill "$BG"
+  wait "$BG" || true
+  REX_PAIR_WAIT_TIMEOUT=60 cr_wait --run lane-lw-0009 --round 2
+  assert_failure
+  assert_line 'rex-pair: the limit wait for round 2 stopped (its review pane command ended).'
 }
 
 @test "limit wait: an audit waits too, keeping its base" {
