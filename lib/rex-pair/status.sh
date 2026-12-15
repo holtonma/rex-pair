@@ -72,7 +72,7 @@ status_item() { # PRE round|audit N
 # One review's JSON record, or nothing (return 1) if it has no readable current review.
 status_record() { # PLANDIR NOW-EPOCH
   local pd="$1" now="$2" run rd plan reviewer repo nr nd
-  local item=null gate reason code
+  local item=null waiting=null gate reason code
   run="$(head -n 1 "$pd/current" 2>/dev/null)"
   printf '%s' "$run" | grep -Eq '^[a-z0-9-]{8,64}$' || return 1
   rd="$pd/runs/$run"
@@ -96,15 +96,20 @@ status_record() { # PLANDIR NOW-EPOCH
     item="$(status_item "$rd/diff-$nd" audit "$nd")"
   fi
 
+  # Waiting for a usage limit to reset, when the pane that does so is alive.
+  if limit_waiting "$rd" round "$((nr + 1))" || limit_waiting "$rd" diff "$((nd + 1))"; then
+    waiting="$(jq -c '{kind: (if .kind == "diff" then "audit" else "round" end), n: .n, until_epoch: .until_epoch}' "$rd/limit-wait.json")"
+  fi
+
   # The gate's own decision, in a subshell: check_plan exits.
   reason="$( (check_plan "$plan") 2>&1 </dev/null)"
   code=$?
   if [ "$code" = 0 ]; then gate=open reason=""; else gate=blocked reason="$(printf '%s\n' "$reason" | head -n 1)"; fi
 
   jq -cn --arg plan "$plan" --arg run "$run" --arg reviewer "$reviewer" --arg repo "$repo" \
-    --argjson item "$item" --argjson now "$now" --arg gate "$gate" --arg reason "$reason" \
+    --argjson item "$item" --argjson waiting "${waiting:-null}" --argjson now "$now" --arg gate "$gate" --arg reason "$reason" \
     '{plan: $plan, plan_name: ($plan | split("/") | last), run: $run, reviewer: $reviewer,
-      repo: $repo, item: $item,
+      repo: $repo, item: $item, waiting: $waiting,
       age_s: (if $item == null then null
               else (($item.finished_at // $item.started_at) as $t
                     | if $t == null then null
@@ -122,7 +127,8 @@ status_text() {
     def dur: if . == null then "?" elif . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m"
              elif . < 86400 then "\(. / 3600 | floor)h" else "\(. / 86400 | floor)d" end;
     .[] |
-    (if .item == null then "no rounds yet"
+    (if .waiting then "\(.waiting.kind) \(.waiting.n) waits for a usage limit until \(.waiting.until_epoch | localtime | strftime("%Y-%m-%d %H:%M"))"
+     elif .item == null then "no rounds yet"
      else .item as $i | "\($i.kind) \($i.n)" as $what |
        if $i.outcome == "running" then
          if $i.runner_alive then "\($what) running \(.age_s | dur)"

@@ -8,7 +8,7 @@
 # lane prompt. Claude claims the item itself, after /clear.
 
 LANE_PROMPT="rex-pair lane: take the next item."
-LANE_REPO="" LANE_REVIEWER="" LANE_FALLBACK="" LANE_NAME=""
+LANE_REPO="" LANE_NAME=""
 
 # The repo part of OWNER/REPO, fit for a session name: a-z, 0-9 and single dashes.
 lane_repo_part() { # OWNER/REPO
@@ -28,11 +28,11 @@ lane_name() { # OWNER/REPO N
 }
 
 # Read lanes from the repo's .hopper/conductor.json, through hopper (which reads it from the
-# default branch on GitHub and validates it). Sets LANE_REPO, LANE_REVIEWER, LANE_FALLBACK
-# (a comma list, or none) and LANE_NAME.
+# default branch on GitHub and validates it). Sets LANE_REPO, LANE_NAME and ORDER: from
+# lanes.reviewers, a list, or else lanes.reviewer, then lanes.fallback.
 lane_settings() { # REPO-DIR N
   command -v hopper >/dev/null 2>&1 || die "a lane needs the hopper command on PATH."
-  local out code count errf err
+  local out code count errf err list src
   # stdout alone is the JSON; stderr (a warning, say) is shown only when hopper fails.
   errf="$(mktemp "${TMPDIR:-/tmp}/rex-pair-hopper.XXXXXX")" || die "cannot create a temp file."
   out="$(cd "$1" && hopper train settings --json 2>"$errf")" && code=0 || code=$?
@@ -44,16 +44,19 @@ lane_settings() { # REPO-DIR N
   printf '%s' "$LANE_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
     die "unexpected output from hopper train settings: $(clean_text "$(printf '%s' "$out" | head -c 200)")"
   printf '%s' "$out" | jq -e '.settings.lanes | type == "object"' >/dev/null 2>&1 ||
-    die "$LANE_REPO has no lanes in .hopper/conductor.json; add lanes (count, reviewer) there."
+    die "$LANE_REPO has no lanes in .hopper/conductor.json; add lanes (count, reviewers) there."
   count="$(printf '%s' "$out" | jq -r '.settings.lanes.count | numbers | floor' 2>/dev/null)"
   case "$count" in '' | *[!0-9]*) die "lanes.count in $LANE_REPO's .hopper/conductor.json isn't a number." ;; esac
   [ "$2" -le "$count" ] || die "$LANE_REPO has $count lane(s) in .hopper/conductor.json; --lane $2 is more."
-  LANE_REVIEWER="$(printf '%s' "$out" | jq -r '.settings.lanes.reviewer | strings' 2>/dev/null)"
-  [ -n "$LANE_REVIEWER" ] || die "lanes.reviewer is missing from $LANE_REPO's .hopper/conductor.json."
-  LANE_FALLBACK="$(printf '%s' "$out" | jq -r '(.settings.lanes.fallback // []) |
-    if type == "array" and all(.[]; type == "string") then join(",") else "?" end' 2>/dev/null)"
-  [ "$LANE_FALLBACK" != "?" ] || die "lanes.fallback in $LANE_REPO's .hopper/conductor.json must be a list of reviewers."
-  [ -n "$LANE_FALLBACK" ] || LANE_FALLBACK=none
+  src="$LANE_REPO's .hopper/conductor.json"
+  list="$(printf '%s' "$out" | jq -r '.settings.lanes
+    | if .reviewers != null then .reviewers
+      elif (.reviewer | type) == "string" then [.reviewer] + (.fallback // [])
+      else [] end
+    | if type == "array" and all(.[]; type == "string") then join(",") else "?" end' 2>/dev/null)" || list="?"
+  [ "$list" != "?" ] || die "lanes.reviewers (or lanes.reviewer and lanes.fallback) in $src must be a list of reviewers."
+  [ -n "$list" ] || die "lanes.reviewers is missing from $src."
+  order_set "${list%,none}" "lanes.reviewers in $src"
   LANE_NAME="$(lane_name "$LANE_REPO" "$2")"
 }
 

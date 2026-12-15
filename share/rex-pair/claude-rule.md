@@ -13,9 +13,14 @@ Always run rex-pair by its full path, @REX_PAIR@, never a bare `rex-pair`.
    `@REX_PAIR@ review --run RUN -- '<plan path>'` for later rounds, with `rex send` and then
    `rex send-key ... enter`. Write `'` in the path as `'\''`.
 2. Wait with `@REX_PAIR@ wait --run RUN --round N -- '<plan path>'` as a background Bash
-   command, using the N from `next`. It prints the outcome, the verdict and the paths of the
-   status file and the review, and gives up after 25 minutes; if it does, tell me. Never poll the
-   pane. Read the review file it names.
+   command, using the N from `next`. It prints the outcome, the verdict, who reviewed and the
+   paths of the status file and the review, and gives up after 25 minutes; if it does, tell me.
+   Never poll the pane. Read the review file it names. Choosing the reviewer is the review
+   pane's job: it skips one at a usage limit, not signed in, or that just failed a round by
+   itself (crashed, timed out, no review), and reruns the round on the next (`fallback:` and
+   `skipped:` lines). When all are at a limit it waits for a reset and then
+   runs the round itself: `wait` prints a `limit:` line and keeps waiting, for hours if need
+   be. Don't stop, ask or switch reviewers because of a limit.
 3. On HOLD, check each finding against the code yourself. Fold the valid ones into the plan,
    record rejected ones with a reason in the round table, then run the next round. On failed,
    timeout, abandoned or invalid, or if the round never started, show me the error `wait`
@@ -44,28 +49,20 @@ go back to the loop above and ask as usual.
    after SHIP: the gate needs it in greenlight. At 8 without SHIP, don't implement: post the
    question with `hopper status REF needs-you --comment "..."` (the one write allowed in plan
    mode here) and stop with a summary.
-4. Each `fallback:` line `wait` printed means the review pane already reran the round on the
-   next reviewer in REX_PAIR_FALLBACK, in the same review ID: that was a switch; log each in
-   the PR. `fallback: none left (...)` means the list ran out: every entry was used by this
-   review or can't run. Then park (step 9; still in plan mode, that ends the run), and never
-   switch by hand. Otherwise, if a plan round ends failed, timeout or invalid, and the error
-   `wait` printed or the review mentions a usage or rate limit (`usage limit`, `rate limit`,
-   `quota`, `429`, `try again at`), and REX_PAIR_FALLBACK is set and not `none`: switch this
-   review by sending `@REX_PAIR@ review --run RUN --reviewer <fallback> -- '<plan path>'`
-   (same ID), where `<fallback>` is the first entry of REX_PAIR_FALLBACK that this review
-   hasn't used (not a `reviewer:` line `wait` printed, and not in a `fallback:` line). If it
-   refuses because that reviewer can't run, try the next entry; with none left, park. Log
-   each switch in the PR. At most one switch per reviewer in REX_PAIR_FALLBACK. Any other
-   failure: retry the round once, then park. A HOLD never triggers a switch.
+4. Usage limits never park an issue, and you never choose or switch the reviewer: the review
+   pane does (step 2 of the loop above). After a `limit:` line keep waiting; if your `wait`
+   command itself was ended, run it again for the round it named. `skipped:` and `fallback:`
+   lines need nothing from you: `summary` has the switches for the PR; when one says
+   `not signed in`, add it to the PR with the command it names. Only `fallback: no reviewer can
+   run: ...` or `did not start: no reviewer can run: ...` means nobody can review, for another
+   reason than a limit: park (step 9; still in plan mode, that ends the run) with that line.
+   A round that still ends failed, timeout or invalid (no other reviewer was free, or the
+   review had no verdict): retry it once, then park. A HOLD never switches reviewers.
 5. Implement right after SHIP, without pausing. Don't edit that plan while its implementation is
    in progress.
 6. Run the diff audits as above, up to 3. With findings still unresolved after the third, open
-   the PR as a draft and list them. If a usage limit stops an audit: when `wait` printed
-   `fallback: none left`, or no entry of REX_PAIR_FALLBACK is left that this review hasn't
-   used, open the PR as a draft marked "diff audit not completed (reviewer limit until
-   <time>)" and go on to step 10; otherwise first send
-   `@REX_PAIR@ review --diff --run RUN --reviewer <fallback> -- '<plan path>'` with the next
-   unused entry, as in step 4 (same ID, log it in the PR).
+   the PR as a draft and list them. Limits are handled as in step 4: an audit waits for a
+   reviewer, however long, and is never skipped because of one.
 7. Staging only if the repo's own CLAUDE.md has a `## Greenlight` section giving
    `staging: <command>` and `staging checks: <command>`. Run exactly those, after CI is green on
    the pushed branch. Otherwise skip staging and say so in the PR. If one fails, say so in the
@@ -140,9 +137,8 @@ holds. A lane never merges, deploys, or runs a `hopper train` command other than
    wait for CI, and skip greenlight's staging: the conductor's train runs the tests, CI and
    deploy checks. `Train bump:` and `Train revert:` comments come from the conductor: a bump
    says what to fix; a reverted item comes back as an ordinary Todo item.
-8. Limits: a `limit:` line from `wait` that names a time means the review pane is waiting
-   for a reset and will run that round itself: keep waiting for it (if `wait` returned,
-   wait again for the round it names). `limit: no wait (...)`: park as greenlight step 9.
+8. Limits: as greenlight step 4. A lane never parks or asks because of a usage limit; it
+   waits with `wait`, and the review pane starts the round itself when a reviewer is free.
 9. Hand off to the next item: send `@REX_PAIR@ handoff --session <$REX_PAIR_SESSION>
    --pane <$REX_BLOCK>` (both values expanded) to the review pane, as you send review
    commands (allowed in plan mode too), then end your turn and do nothing after it: the

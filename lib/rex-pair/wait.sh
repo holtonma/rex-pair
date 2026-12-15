@@ -94,62 +94,44 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
   valid_run "$run"
   resolve_plan "${1:-}"
 
-  local rd="$PLANDIR/runs/$run" pre s outcome err t=0 seen_failure="" since fb="" fb_t=0 fb_n hops=0
-  local lhops=0 lw_runner="" lw_until lw_left fb_max
-  local fb_limit="${REX_PAIR_TEST_FALLBACK_WAIT:-60}"
-  case "$fb_limit" in '' | *[!0-9]*) fb_limit=60 ;; esac
-  fb_max="$fb_limit"
-  # Waited for afresh while the pane still waits out a limit for this round (the round
-  # before it named it, and its runner is alive): follow it just as if this wait had seen
-  # that round end. With the runner gone, the round is someone else's (a retry by hand):
-  # wait for it as for any other.
-  local prev="$rd/$kind-$((n - 1)).status.json"
-  if [ "$n" -gt 1 ] && [ ! -e "$rd/$kind-$n.status.json" ] &&
-    [ "$(jq -r '.limit_wait.next // empty' "$prev" 2>/dev/null)" = "$n" ] &&
-    id_alive "$(round_runner_id "$rd/$kind-$((n - 1))")"; then
-    lw_until="$(jq -r '.limit_wait.until_epoch // empty | numbers | floor' "$prev" 2>/dev/null)"
-    case "$lw_until" in '' | *[!0-9]*) lw_until="$(date +%s)" ;; esac
-    fb="$(jq -r '.limit_wait.reviewer // empty' "$prev" 2>/dev/null)"
-    lw_runner="$(round_runner_id "$rd/$kind-$((n - 1))")"
-    lhops=1
-    lw_left=$((lw_until - $(date +%s)))
-    [ "$lw_left" -ge 0 ] || lw_left=0
-    fb_max=$((lw_left + fb_limit))
-    limit=$((lw_left + limit))
-  fi
+  local rd="$PLANDIR/runs/$run" pre s outcome err t=0 seen_failure="" since next
+  local hop="" waiting="" said=""
   pre="$rd/$kind-$n"
   s="$pre.status.json"
   since="$(date +%s)"
+  # t counts only while something should be happening: it starts again at each rerun, and
+  # stands still while the review pane waits for a limit to reset.
   while :; do
-    # Following a fallback: only the next round on the fallback reviewer counts. If it
-    # doesn't appear soon after, the rerun never started (it lost the lock, say).
-    if [ -n "$fb" ] && ! [ "$(jq -r '.reviewer // empty' "$s" 2>/dev/null)" = "$fb" ]; then
-      # A limit wait: the pane sleeps until the reset, then runs it. If the pane's command
-      # ended first, it never will.
-      if [ -n "$lw_runner" ] && [ ! -e "$s" ] && ! id_alive "$lw_runner"; then
-        sleep 1
-        if [ ! -e "$s" ]; then
-          printf 'rex-pair: the limit wait for %s %s stopped (its review pane command ended).\n' "$(kind_word "$kind")" "$n"
-          return 1
+    if [ ! -e "$s" ]; then
+      # The pane waits for a reviewer (wait_for_reviewer in order.sh), however long it takes.
+      if limit_waiting "$rd" "$kind" "$n"; then
+        waiting=1
+        if [ "$said" != "$WAITING_UNTIL" ]; then
+          said="$WAITING_UNTIL"
+          printf 'limit: every reviewer that can run is at its usage limit; %s %s starts by itself at %s, or sooner\n' \
+            "$(kind_word "$kind")" "$n" "$(clean_text "$said")"
+        fi
+        sleep 2
+        continue
+      fi
+      # Nobody will run it: the command that was to rerun it, or that waited, has ended. With
+      # neither seen, it is a round that someone is about to start.
+      if [ -n "$waiting" ] || [ -n "$hop" ]; then
+        if [ -n "$hop" ] && id_alive "$hop"; then
+          waiting="" # it is starting the round
+        else
+          sleep 1
+          if [ ! -e "$s" ] && ! limit_waiting "$rd" "$kind" "$n" &&
+            ! { [ -L "$PLANDIR/lock" ] && id_alive "$(lock_owner)"; }; then
+            if err="$(attempt_failed "$run" "$kind" "$n" "$since")"; then
+              printf 'rex-pair: %s-%s did not start: %s\n' "$kind" "$n" "$err"
+            else
+              printf 'rex-pair: %s-%s did not start: the review pane command that was to run it ended.\n' "$kind" "$n"
+            fi
+            return 1
+          fi
         fi
       fi
-      # Seen twice, a moment apart, as below: a retry that just started would clear it.
-      if err="$(attempt_failed "$run" "$kind" "$n" "$since")"; then
-        if [ "$seen_failure" = "$err" ]; then
-          printf 'rex-pair: %s %s-%s on %s did not start: %s\n' "$(hop_word "$lw_runner")" "$kind" "$n" "$fb" "$err"
-          return 1
-        fi
-        seen_failure="$err"
-      else
-        seen_failure=""
-      fi
-      if [ "$fb_t" -ge "$fb_max" ] || [ "$t" -ge "$limit" ]; then
-        printf 'rex-pair: %s %s-%s on %s did not start.\n' "$(hop_word "$lw_runner")" "$kind" "$n" "$fb"
-        return 1
-      fi
-      sleep 2
-      t=$((t + 2)) fb_t=$((fb_t + 2))
-      continue
     fi
     # Checked first: `--start` with an ID that's already used fails as round 1 while an
     # older review's round-1 status exists, and that old result must not be reported.
@@ -164,35 +146,13 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
       seen_failure=""
       outcome="$(jq -r '.outcome // empty' "$s" 2>/dev/null)"
       if [ -n "$outcome" ] && [ "$outcome" != running ]; then
-        # A usage limit, rerun on the next fallback reviewer in the same review: wait for
-        # that, hop after hop (8 at most, the longest list REX_PAIR_FALLBACK allows).
-        fb_n="$(jq -r '.fallback.next // empty' "$s" 2>/dev/null)"
-        if [ "$hops" -lt 8 ] && [ "$fb_n" = "$((n + 1))" ]; then
-          hops=$((hops + 1)) fb_t=0
-          fb="$(jq -r '.fallback.reviewer // empty' "$s" 2>/dev/null)"
-          printf 'fallback: %s %s failed on %s (usage limit); %s %s runs on %s\n' \
-            "$(kind_word "$kind")" "$n" "$(clean_text "$(jq -r '.reviewer // "?"' "$s")")" \
-            "$(kind_word "$kind")" "$fb_n" "$(clean_text "$fb")"
-          n="$fb_n" pre="$rd/$kind-$fb_n" s="$rd/$kind-$fb_n.status.json" seen_failure=""
-          fb_max="$fb_limit" lw_runner=""
-          continue
-        fi
-        # In a lane, every reviewer at its limit: the pane waits for a reset, then runs the
-        # next one (3 waits at most, as the pane allows). Follow it, however long the wait.
-        fb_n="$(jq -r '.limit_wait.next // empty' "$s" 2>/dev/null)"
-        if [ "$lhops" -lt 3 ] && [ "$fb_n" = "$((n + 1))" ]; then
-          lw_until="$(jq -r '.limit_wait.until_epoch // empty | numbers | floor' "$s" 2>/dev/null)"
-          case "$lw_until" in '' | *[!0-9]*) lw_until="$(date +%s)" ;; esac
-          lhops=$((lhops + 1)) fb_t=0
-          fb="$(jq -r '.limit_wait.reviewer // empty' "$s" 2>/dev/null)"
-          lw_runner="$(round_runner_id "$pre")"
-          printf 'limit: every reviewer is at its usage limit; %s %s runs on %s at %s\n' \
-            "$(kind_word "$kind")" "$fb_n" "$(clean_text "$fb")" "$(clean_text "$(jq -r '.limit_wait.until // "?"' "$s")")"
-          lw_left=$((lw_until - $(date +%s)))
-          [ "$lw_left" -ge 0 ] || lw_left=0
-          fb_max=$((lw_left + fb_limit))
-          limit=$((t + lw_left + WAIT_LIMIT))
-          n="$fb_n" pre="$rd/$kind-$fb_n" s="$rd/$kind-$fb_n.status.json" seen_failure=""
+        # A usage limit (or a missing sign-in): the pane runs it again as the next one, now or
+        # when a limit resets. Follow it, for as many reruns as there are.
+        next="$(jq -r '.fallback.next // .limit_wait.next // empty' "$s" 2>/dev/null)"
+        if [ "$next" = "$((n + 1))" ]; then
+          wait_hop_line "$s" "$(kind_word "$kind")" "$n"
+          hop="$(round_runner_id "$pre")"
+          n="$next" pre="$rd/$kind-$next" s="$rd/$kind-$next.status.json" t=0 seen_failure="" waiting="" said=""
           continue
         fi
         wait_report "$pre"
@@ -222,26 +182,36 @@ cmd_wait() { # --run RUN (--round N | --audit N) [--timeout SEC] -- PLAN
   done
 }
 
-# How a hop that never started is named: a rerun after a limit wait, or a fallback.
-hop_word() { # LIMIT-WAIT-RUNNER
-  if [ -n "$1" ]; then printf 'limit-wait rerun'; else printf fallback; fi
+# Is the review pane waiting right now for a reviewer for round (or audit) N? Sets
+# WAITING_UNTIL, the earliest reset. The record of a pane that is gone doesn't count.
+WAITING_UNTIL=""
+limit_waiting() { # RUNDIR round|diff N
+  local rec
+  rec="$(jq -r --arg kind "$2" --argjson n "$3" 'select(.kind == $kind and .n == $n)
+    | "\(.runner_id) \(.until)"' "$1/limit-wait.json" 2>/dev/null)"
+  [ -n "$rec" ] || return 1
+  WAITING_UNTIL="${rec##* }"
+  id_alive "${rec% *}"
+}
+
+# The line for a rerun: "fallback: round 2 failed on codex (usage limit); round 3 runs on ..."
+wait_hop_line() { # STATUS.json KIND-WORD N
+  clean_text "$(jq -r --arg kind "$2" --argjson n "$3" '
+    "fallback: \($kind) \($n) failed on \(.reviewer // "?") (\(.fallback.why // "usage limit")); \($kind) \($n + 1) "
+    + (if .fallback then "runs on \(.fallback.reviewer // "?")" else "waits for a reviewer" end)' "$1" 2>/dev/null)"
+  printf '\n'
 }
 
 # Print how a finished round ended; exit 0 only for a completed round with a verdict.
 wait_report() { # PRE
-  local s="$1.status.json" outcome verdict gone
+  local s="$1.status.json" outcome verdict list
   outcome="$(jq -r '.outcome' "$s")"
   verdict="$(jq -r '.verdict // empty' "$s")"
-  # The fallback list ran out: every entry was used by this review or can't run. Only
-  # checked names and the two known reasons are printed.
-  gone="$(jq -r '(.fallback_exhausted // empty) | if type == "array" then
-      [.[] | select((.reviewer | type) == "string" and (.reviewer | test("^[a-z0-9-]{1,32}$"))
-                    and (.why == "used" or .why == "unavailable"))
-           | "\(.reviewer): \(.why)"] | join(", ") else empty end' "$s" 2>/dev/null)"
-  [ -n "$gone" ] && printf 'fallback: none left (%s)\n' "$gone"
-  local nowait
-  nowait="$(jq -r '.limit_wait.none // empty | strings' "$s" 2>/dev/null)"
-  [ -n "$nowait" ] && printf 'limit: no wait (%s)\n' "$(clean_text "$nowait")"
+  # Who was passed over for this round, and, when nobody at all can run, why.
+  list="$(jq -c '.skipped // []' "$s" 2>/dev/null | skipped_words)"
+  [ -z "$list" ] || printf 'skipped: %s\n' "$list"
+  list="$(jq -c '.fallback_exhausted // []' "$s" 2>/dev/null | skipped_words)"
+  [ -z "$list" ] || printf 'fallback: no reviewer can run: %s\n' "$list"
   printf 'outcome: %s\n' "$outcome"
   printf 'verdict: %s\n' "${verdict:-none}"
   printf 'reviewer: %s\n' "$(clean_text "$(jq -r '.reviewer // "unknown"' "$s")")"

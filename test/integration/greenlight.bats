@@ -237,55 +237,35 @@ approve_cmd() { jq -r '.hooks.PermissionRequest[] | select(.matcher == "ExitPlan
   cr_install
   run "$CR" open "$TREPO" --greenlight
   assert_success
-  assert_output --partial 'greenlight on (fallback claude, up to 3 issues)'
+  assert_output --partial 'greenlight on (up to 3 issues)'
   run rex_call split
   assert_line REX_PAIR_GREENLIGHT=1
-  assert_line REX_PAIR_FALLBACK=claude
   assert_line REX_PAIR_GREENLIGHT_MAX=3
   assert_line --permission-mode
   assert_line auto
   run rex_call new
   refute_output --partial GREENLIGHT
-  # Only the fallback, which the review pane uses to rerun a round on a usage limit.
-  assert_line REX_PAIR_FALLBACK=claude
+  # The order is the review pane's business: it chooses who reviews.
+  assert_line REX_PAIR_REVIEWERS=codex
 }
 
-@test "open --greenlight: --fallback and --max reach the env; reviewer claude defaults to codex" {
+@test "open --greenlight: --fallback and --max reach the panes" {
   cr_install
   run "$CR" open "$TREPO" --greenlight --reviewer claude --fallback codex --max 5
   assert_success
   run rex_call split
-  assert_line REX_PAIR_FALLBACK=codex
   assert_line REX_PAIR_GREENLIGHT_MAX=5
-  rm -f "$MOCK_LOG"
-  # A fallback that can't run says why (here: its CLI is missing), before rex.
-  REX_PAIR_AGY_BIN="$BATS_TEST_TMPDIR/no-such-agy" run "$CR" open "$TREPO" --greenlight --fallback agy
-  assert_failure
-  assert_output --partial 'fallback reviewer agy'
-  assert_output --partial 'agy is not on PATH'
-  assert [ ! -e "$MOCK_LOG" ]
-  rm -f "$MOCK_LOG"
-  run "$CR" open "$TREPO" --greenlight --fallback none
-  assert_success
-  run rex_call split
-  assert_line REX_PAIR_FALLBACK=none
-  rm -f "$MOCK_LOG"
-  run "$CR" open "$TREPO" --greenlight --reviewer claude
-  assert_success
-  run rex_call split
-  assert_line REX_PAIR_FALLBACK=codex
+  run rex_call new
+  assert_line REX_PAIR_REVIEWERS=claude,codex
 }
 
-@test "open --greenlight: bad fallback or max is refused before rex" {
+@test "open --greenlight: a bad fallback or max is refused before rex" {
   cr_install
-  for args in "--fallback codex" "--fallback nope" "--max 0" "--max 21" "--max x" "--max 007"; do
+  for args in "--fallback nope" "--max 0" "--max 21" "--max x" "--max 007"; do
     # shellcheck disable=SC2086
     run "$CR" open "$TREPO" --greenlight $args
     assert_failure
   done
-  REX_PAIR_CLAUDE_BIN=/nonexistent/claude run "$CR" open "$TREPO" --greenlight
-  assert_failure
-  assert_output --partial 'fallback reviewer claude'
   assert [ ! -e "$MOCK_LOG" ]
 }
 
@@ -313,18 +293,16 @@ approve_cmd() { jq -r '.hooks.PermissionRequest[] | select(.matcher == "ExitPlan
   assert [ ! -e "$MOCK_LOG" ]
 }
 
-@test "open without --greenlight: no greenlight env or mode; --fallback and --max are refused" {
+@test "open without --greenlight: no greenlight env or mode; --max is refused" {
   run "$CR" open "$TREPO"
   assert_success
   run rex_call split
   refute_output --partial GREENLIGHT
   refute_line --permission-mode
   rm -f "$MOCK_LOG"
-  run "$CR" open "$TREPO" --fallback claude
-  assert_failure
-  assert_output --partial 'only works with --greenlight'
   run "$CR" open "$TREPO" --max 2
   assert_failure
+  assert_output --partial 'only works with --greenlight'
   assert [ ! -e "$MOCK_LOG" ]
 }
 
@@ -341,90 +319,25 @@ claude_argv() { printf '%s\n' "${lines[@]}" | awk '{ a[NR] = $0 } $0 == "claude"
   assert_line --index 1 gl-task
 }
 
-@test "open: the review pane gets greenlight's fallback for usage limits, exactly" {
-  cr_install
-  # No --fallback: REX_PAIR_FALLBACK from the environment, checked; unset: the default.
-  REX_PAIR_FALLBACK=agy,claude run "$CR" open "$TREPO" --greenlight
-  assert_success
-  assert_output --partial 'greenlight on (fallback agy, then claude,'
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=agy,claude
-  # The reviewer itself, in the environment's list, is left out; an explicit --fallback
-  # naming it is refused.
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=codex,claude run "$CR" open "$TREPO" --greenlight
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=claude
-  # A list naming only this reviewer leaves greenlight's default; a literal none stays none.
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO" --greenlight
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=claude
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=none run "$CR" open "$TREPO" --greenlight
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=none
-  : >"$MOCK_LOG"
-  run "$CR" open "$TREPO" --greenlight --fallback claude,codex
-  assert_failure
-  assert_output --partial '--fallback must not name the reviewer itself (codex)'
-  # The other bad lists, through --fallback too; rex never runs.
-  run "$CR" open "$TREPO" --greenlight --fallback claude,claude
-  assert_failure
-  assert_output --partial '--fallback names claude twice'
-  run "$CR" open "$TREPO" --greenlight --fallback claude,none
-  assert_failure
-  assert_output --partial "--fallback can't mix none with reviewers"
-  for bad in 'claude,,agy' 'a,b,c,d,e,f,g,h,i' 'nosuch'; do
-    run "$CR" open "$TREPO" --greenlight --fallback "$bad"
-    assert_failure
-    assert_output --regexp '--fallback (must be a reviewer, or up to 8|names an unknown reviewer: nosuch)'
-  done
-  run rex_call new
-  assert_output ''
-  run "$CR" open "$TREPO" --greenlight
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=claude
-  # --fallback wins; none is passed on as none, whatever open's environment says.
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=claude run "$CR" open "$TREPO" --greenlight --fallback none
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=none
-  refute_line REX_PAIR_FALLBACK=claude
-}
-
-@test "install: greenlight's fallback switches the same review with --reviewer" {
+@test "install: the rule leaves limits and the choice of reviewer to the review pane" {
   cr_install
   md="$HOME/.claude/CLAUDE.md"
-  run grep -F -- "review --run RUN --reviewer <fallback> --" "$md"
-  assert_success
-  run grep -F -- "review --diff --run RUN --reviewer <fallback> --" "$md"
-  assert_success
-  # shellcheck disable=SC2016 # backticks are the text searched for
-  run grep -o '`fallback:`' "$md"
-  assert_equal "${#lines[@]}" 2
-  run grep -F -- '--start --run NEWID' "$md"
-  assert_failure
-  # The chain: one switch per reviewer in the list, and the line that says it ran out, in
-  # both the plan step (4) and the audit step (6).
-  run grep -c 'At most one switch per reviewer in REX_PAIR_FALLBACK' "$md"
-  assert_output 1
-  refute grep -q 'At most one switch per issue' "$md"
-  run grep -o 'fallback: none left' "$md"
-  assert_equal "${#lines[@]}" 2
-  run awk '/^4\. /,/^5\. /' "$md"
-  assert_output --partial 'fallback: none left'
-  run awk '/^6\. /,/^7\. /' "$md"
-  assert_output --partial 'fallback: none left'
+  # Nothing left of switching by hand, or of parking because of a limit.
+  for gone in 'REX_PAIR_FALLBACK' 'At most one switch' 'none left' 'limit: no wait' '--reviewer <' 'reviewer limit until'; do
+    run grep -F -- "$gone" "$md"
+    assert_failure
+  done
+  run awk '/^4\. Usage limits/,/^5\. /' "$md"
+  assert_output --partial 'Usage limits never park an issue'
+  assert_output --partial 'no reviewer can'
+  run awk '/^6\. Run the diff audits/,/^7\. /' "$md"
+  assert_output --partial 'never skipped because of one'
+  run awk '/^8\. Limits/,/^9\. /' "$md"
+  assert_output --partial 'never parks or asks because of a usage limit'
 }
 
-# The review pane's real command, run under bash -i with a HOME whose ~/.bashrc has the
-# documented ${VAR:-default} lines; prints what the pane's shell ends up with.
+# The review pane's real command, run under bash -i with a HOME whose ~/.bashrc sets the
+# older variables; prints the order a round there would use.
 pane_env() { # OPEN-ARGS...
   : >"$MOCK_LOG"
   SHELL=/bin/bash run "$CR" open "$TREPO" "$@"
@@ -432,22 +345,16 @@ pane_env() { # OPEN-ARGS...
   local argv=() l ph="$BATS_TEST_TMPDIR/pane-home"
   while IFS= read -r l; do argv+=("$l"); done < <(rex_call new | awk '$0 == "env" { on = 1 } on')
   mkdir -p "$ph"
-  # shellcheck disable=SC2016 # the profile lines, as documented
-  printf '%s\n' 'export REX_PAIR_REVIEWER="${REX_PAIR_REVIEWER:-agy}"' \
-    'export REX_PAIR_FALLBACK="${REX_PAIR_FALLBACK:-codex,claude}"' >"$ph/.bashrc"
-  # shellcheck disable=SC2016 # expanded by the pane's shell, not here
-  run env -u REX_PAIR_REVIEWER -u REX_PAIR_FALLBACK HOME="$ph" "${argv[@]}" \
-    <<<'printf "R=%s F=%s\n" "$REX_PAIR_REVIEWER" "$REX_PAIR_FALLBACK"'
+  printf '%s\n' 'export REX_PAIR_REVIEWER=agy' 'export REX_PAIR_FALLBACK=codex,claude' >"$ph/.bashrc"
+  run env -u REX_PAIR_REVIEWER -u REX_PAIR_FALLBACK HOME="$ph" "${argv[@]}" <<<"'$CR' reviewers"
 }
 
-@test "open: the pane's shell profile defaults never replace what open passed" {
+@test "open: the pane's shell profile never replaces what open passed" {
   cr_install
   pane_env --reviewer claude --greenlight --fallback codex
-  assert_line 'R=claude F=codex'
-  pane_env --reviewer claude --greenlight --fallback none
-  assert_line 'R=claude F=none'
-  # Without greenlight and with no REX_PAIR_FALLBACK, open passes no fallback: the profile's
-  # default applies (the reviewer is always passed).
-  pane_env --reviewer agy
-  assert_line 'R=agy F=codex,claude'
+  assert_output --regexp 'claude +ready.*codex +ready'
+  refute_output --regexp 'agy +ready'
+  pane_env --reviewers codex
+  assert_output --regexp 'codex +ready'
+  refute_output --regexp '(agy|claude) +ready'
 }

@@ -70,8 +70,7 @@ args_of_call() { # N -> the argv of mock call N, one per line
   run cat "$(run_dir rev-cl-resume)/round-1.review.md"
   assert_output --partial 'Mock claude review'
 
-  # Later rounds use the reviewer recorded at --start, whatever the environment says now.
-  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=codex cr_round rev-cl-resume
+  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=claude cr_round rev-cl-resume
   assert_success
   run args_of_call 2
   assert_line -- '--resume'
@@ -220,6 +219,64 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   assert_equal "$(jq -r '.permissions.allow // [] | length' <<<"$settings")" 0
 }
 
+# The --add-dir values of mock call N, one per line.
+add_dirs_of_call() { args_of_call "$1" | awk 'p { print; p = 0 } $0 == "--add-dir" { p = 1 }'; }
+
+# A worktree of TREPO, which the review reads.
+use_worktree() {
+  WT="$BATS_TEST_TMPDIR/wt"
+  git -C "$TREPO" worktree add -q "$WT" 2>/dev/null
+  export REX_PAIR_REPO="$WT"
+  GITDIR="$(cd -P "$TREPO/.git" && pwd -P)"
+}
+
+@test "agy: a plain clone gets one --add-dir, the review folder" {
+  agy_env
+  cr_start rev-ag-clone1
+  assert_success
+  assert_equal "$(add_dirs_of_call 1)" "$(run_dir rev-ag-clone1)"
+}
+
+@test "agy: in a git worktree, the shared git folder is added too, and a round gets a verdict (#46)" {
+  for r in agy agy-claude; do
+    : >"$MOCK_LOG"
+    use_worktree
+    MOCK_VERDICT=HOLD REX_PAIR_REVIEWER="$r" REX_PAIR_FALLBACK=none cr_start "rev-ag-wt-$r"
+    assert_success
+    assert_equal "$(status_of "rev-ag-wt-$r" verdict round-1)" HOLD
+    assert_equal "$(field_of_call 1 cwd)" "$(cd -P "$WT" && pwd -P)"
+    run add_dirs_of_call 1
+    assert_line "$(run_dir "rev-ag-wt-$r")"
+    assert_line "$GITDIR"
+    assert_equal "${#lines[@]}" 2
+    # A resumed round carries it too.
+    MOCK_VERDICT=SHIP REX_PAIR_REVIEWER="$r" REX_PAIR_FALLBACK=none cr_round "rev-ag-wt-$r"
+    assert_success
+    assert_equal "$(field_of_call 2 resume)" agy-conv-1
+    run add_dirs_of_call 2
+    assert_line "$GITDIR"
+    git -C "$TREPO" worktree remove --force "$WT"
+  done
+}
+
+@test "agy: agy config in the shared git folder or the main checkout refuses, naming it" {
+  agy_env
+  use_worktree
+  mkdir "$GITDIR/.agents"
+  printf '{}' >"$GITDIR/.agents/mcp_config.json"
+  cr_start rev-ag-wtcfg1
+  assert_failure
+  assert_output --partial "agy would load $GITDIR/.agents/mcp_config.json from the repo's git folder"
+  rm -r "${GITDIR:?}/.agents"
+  # The main checkout's own, untracked.
+  mkdir "$TREPO/.agent"
+  printf '{}' >"$TREPO/.agent/hooks.json"
+  cr_start rev-ag-wtcfg2
+  assert_failure
+  assert_output --partial "from the main checkout"
+  assert [ ! -s "$MOCK_LOG" ]
+}
+
 @test "agy: the prompt arrives as one stream-json message on stdin, never as an argument" {
   agy_env
   printf '# Plan\n\nA very distinctive plan sentence.\n' >"$PLAN"
@@ -231,12 +288,12 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   refute_output --partial 'distinctive'
 }
 
-@test "agy: round 2 resumes the conversation from init; the reviewer stays agy" {
+@test "agy: round 2 resumes the conversation from init" {
   agy_env
   MOCK_VERDICT=HOLD cr_start rev-ag-resume
   assert_success
   assert_equal "$(jq -r .session "$(run_dir rev-ag-resume)/run.json")" agy-conv-1
-  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=codex cr_round rev-ag-resume
+  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=agy cr_round rev-ag-resume
   assert_success
   run args_of_call 2
   assert_line -- '--conversation'
@@ -661,7 +718,7 @@ skills_layout() { # DIR NAME
     # agy checks the model against `agy models`.
     env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" REX_PAIR_REVIEWER="$r" MOCK_VERDICT=HOLD \
       MOCK_MODELS="m-$r.1" "$CR" review --start --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: start failed"
-    env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" MOCK_MODELS="m-$r.1" \
+    env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" REX_PAIR_REVIEWER="$r" MOCK_MODELS="m-$r.1" \
       "$CR" review --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: round 2 failed"
     for n in 1 2; do
       run args_of_call "$n"

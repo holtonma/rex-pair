@@ -23,14 +23,14 @@ rex_call() {
 @test "open: review pane right, Claude left, with the gate env only in Claude's pane" {
   run "$CR" open "$TREPO"
   assert_success
-  assert_output --partial "Claude on the left, the codex review pane on the right"
+  assert_output --partial "Claude on the left, the review pane on the right"
 
   run rex_call new
   assert_line --index 0 new
   assert_line "$(basename "$TREPO")"
   assert_line "$TREPO"
   assert_line "REX_PAIR_REPO=$TREPO"
-  assert_line REX_PAIR_REVIEWER=codex
+  assert_line REX_PAIR_REVIEWERS=codex
   assert_line /bin/zsh
   refute_line REX_PAIR=1
 
@@ -79,7 +79,7 @@ rex_call() {
   run "$CR" open "$TREPO" --reviewer claude -- --model opus "two words"
   assert_success
   run rex_call new
-  assert_line REX_PAIR_REVIEWER=claude
+  assert_line REX_PAIR_REVIEWERS=claude
   run bash -c 'tail -n 4' <<<"$(rex_call split)"
   assert_output $'claude\n--model\nopus\ntwo words'
 }
@@ -310,62 +310,76 @@ pane_cmd() {
   refute_line --partial REX_PAIR_PROGRAM_STATUS
 }
 
-@test "open: REX_PAIR_FALLBACK is checked and passed on to the review pane" {
-  REX_PAIR_FALLBACK=claude run "$CR" open "$TREPO"
+# The order in the review pane's environment.
+pane_order() {
+  run rex_call new
+  printf '%s\n' "$output" | sed -n 's/^REX_PAIR_REVIEWERS=//p'
+}
+open_gives() { # ORDER OPEN-ARGS...; with the caller's environment
+  : >"$MOCK_LOG"
+  run "$CR" open "$TREPO" "${@:2}"
   assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=claude
-  run rex_call split
-  refute_line --partial REX_PAIR_FALLBACK
-  # none goes through as none; empty or unset passes nothing.
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=none run "$CR" open "$TREPO"
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=none
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK='' run "$CR" open "$TREPO"
-  run rex_call new
-  refute_line --partial REX_PAIR_FALLBACK
-  # A list, in order.
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=agy,claude run "$CR" open "$TREPO"
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=agy,claude
-  # Refused, with no rex call: each refusal names the bad entry.
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=nosuch run "$CR" open "$TREPO"
-  assert_failure
-  assert_output --partial 'REX_PAIR_FALLBACK names an unknown reviewer: nosuch'
-  REX_PAIR_FALLBACK=claude,agy,claude run "$CR" open "$TREPO"
-  assert_failure
-  assert_output --partial 'REX_PAIR_FALLBACK names claude twice'
-  for mixed in claude,none codex,none none,codex; do
-    REX_PAIR_FALLBACK="$mixed" run "$CR" open "$TREPO"
+  assert_equal "$(pane_order)" "$1"
+}
+
+@test "open: the review pane gets one order, from the options and the environment" {
+  unset REX_PAIR_REVIEWER REX_PAIR_FALLBACK
+  open_gives agy,codex,agy-claude,claude
+  assert_equal "$(rex_call new | grep -cE '^REX_PAIR_(REVIEWER|FALLBACK)=')" 0
+  open_gives claude,agy --reviewers claude,agy
+  open_gives claude,agy,codex,agy-claude --reviewer claude
+  open_gives claude,codex --reviewer claude --fallback codex
+  open_gives claude --reviewer claude --fallback none
+  open_gives agy,claude --fallback claude
+  # A repeat is dropped.
+  open_gives codex,claude --reviewer codex --fallback codex,claude,codex
+  # The older variables, as a shell profile may set them.
+  export REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,claude
+  open_gives agy,agy-claude,codex,claude
+  open_gives codex,agy,agy-claude,claude --reviewer codex
+  REX_PAIR_FALLBACK=none open_gives agy
+  REX_PAIR_FALLBACK=none open_gives codex --reviewer codex
+  REX_PAIR_REVIEWERS=claude,codex open_gives claude,codex
+  REX_PAIR_REVIEWERS=claude,codex open_gives agy,claude,codex --reviewer agy
+}
+
+@test "open: a bad order is refused before rex, naming where it came from" {
+  refused() { # MESSAGE OPEN-ARGS...
+    run "$CR" open "$TREPO" "${@:2}"
     assert_failure
-    assert_output --partial "can't mix none with reviewers"
+    assert_output --partial "$1"
+  }
+  REX_PAIR_FALLBACK=nosuch refused 'unknown reviewer: nosuch (from REX_PAIR_REVIEWER, then REX_PAIR_FALLBACK)'
+  refused 'unknown reviewer: nosuch (from --reviewers)' --reviewers codex,nosuch
+  refused "--fallback can't mix none with reviewers" --fallback claude,none
+  for bad in 'claude,,agy' ',claude' 'claude,' 'Claude' 'claude agy'; do
+    REX_PAIR_FALLBACK="$bad" refused 'REX_PAIR_FALLBACK must be reviewers separated by commas'
+    refused '--reviewers must be reviewers separated by commas' --reviewers "$bad"
   done
-  for bad in 'claude,,agy' ',claude' 'claude,' 'a,b,c,d,e,f,g,h,i' 'Claude' 'claude agy'; do
-    REX_PAIR_FALLBACK="$bad" run "$CR" open "$TREPO"
-    assert_failure
-    assert_output --partial 'REX_PAIR_FALLBACK must be a reviewer, or up to 8'
-  done
-  # The profile's list, with this session's reviewer in it: left out, not refused.
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=codex,claude run "$CR" open "$TREPO"
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=claude
-  : >"$MOCK_LOG"
-  REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO"
-  assert_success
-  run rex_call new
-  assert_line REX_PAIR_FALLBACK=none
-  : >"$MOCK_LOG"
-  REX_PAIR_AGY_BIN=/nonexistent/agy REX_PAIR_FALLBACK=claude,agy run "$CR" open "$TREPO"
+  refused 'drop --reviewer and --fallback' --reviewers codex --reviewer claude
+  # Nobody can run; or not the one asked for by name.
+  REX_PAIR_CODEX_BIN=/nonexistent/codex refused 'no reviewer can run here' --reviewers codex
+  REX_PAIR_CODEX_BIN=/nonexistent/codex refused "the reviewer codex can't run here: codex is not on PATH" --reviewer codex --fallback claude
+  assert [ ! -e "$MOCK_LOG" ]
+}
+
+@test "open: a reviewer that can't run now is mentioned and kept in the order" {
+  limited_until codex "$(($(date +%s) + 7200))"
+  REX_PAIR_AGY_BIN=/nonexistent/agy MOCK_CLAUDE_LOGGED_IN=false open_gives agy,claude,codex --reviewers agy,claude,codex
+  run env REX_PAIR_AGY_BIN=/nonexistent/agy MOCK_CLAUDE_LOGGED_IN=false "$CR" open "$TREPO" --reviewers agy,claude,codex
+  assert_output --partial 'rounds skip agy for now: agy is not on PATH'
+  assert_output --partial "rounds skip claude for now: not signed in: run 'claude auth login' in a Rex pane, not over SSH"
+  assert_output --partial 'codex is at its usage limit until'
+}
+
+@test "open: a folder that doesn't exist is named as given, with or without --lane (#46)" {
+  cr_install
+  missing="$BATS_TEST_TMPDIR/no such lane"
+  run "$CR" open "$missing"
   assert_failure
-  assert_output --partial "the fallback reviewer agy can't run here"
-  run cat "$MOCK_LOG"
-  refute_output --partial -- '--- rex'
+  assert_output --partial "no such folder: $missing"
+  run "$CR" open "$missing" --greenlight --lane 1
+  assert_failure
+  assert_output --partial "no such folder: $missing"
+  refute_output --partial 'no such folder: .'
 }
