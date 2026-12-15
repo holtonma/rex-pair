@@ -39,9 +39,9 @@ The background story: [Exploring Rex (Part 1): addressable panes](https://holton
 
 - macOS (Rex is macOS-only), bash 3.2 or later, and `jq`
 - [Rex](https://www.superlogical.com/rex) and [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-- A reviewer CLI, signed in: [Codex](https://github.com/openai/codex) (default), Claude Code,
+- At least one reviewer CLI, signed in: [Codex](https://github.com/openai/codex), Claude Code,
   or the [Antigravity CLI](https://antigravity.google/product/antigravity-cli/) (`agy`; run
-  `agy` once to sign in with your Google account)
+  `agy login` in a Rex pane to sign in with your Google account)
 
 ## Install
 
@@ -65,8 +65,8 @@ release tag first (`git checkout v0.2.0`); see
 ## Use
 
 ```sh
-rex-pair open ~/code/my-app                     # Codex reviews
-rex-pair open ~/code/my-app --reviewer claude   # Claude reviews
+rex-pair open ~/code/my-app                     # the first reviewer that can run reviews
+rex-pair open ~/code/my-app --reviewers codex,claude   # Codex, or else Claude
 rex-pair open . -- --model opus                 # arguments after -- go to claude
 rex-pair open ~/code/my-app --name my-app-login # name the session after the task
 ```
@@ -145,10 +145,9 @@ What changes, only in that session:
   escape is off, since nobody is there to approve.
 - A `PermissionRequest` hook approves EnterPlanMode, and ExitPlanMode only on SHIP for the
   plan's exact text, never on a skip. Claude runs in `--permission-mode auto`.
-- If the reviewer hits a usage limit, the review pane reruns that round on the next fallback
-  reviewer, in the same review (`--fallback LIST`, like `codex,claude`; without it,
-  `REX_PAIR_FALLBACK`, then `claude`, or `codex` when the reviewer is `claude`; `none` turns
-  it off). A HOLD never switches reviewers.
+- A usage limit never parks an issue: the review pane goes on with the next reviewer in
+  [your order](#who-reviews), and waits for a reset when all are at a limit. A HOLD never
+  switches reviewers.
 - After SHIP it implements at once, runs the diff audits, pushes a branch and opens a PR
   with "Your verification steps". Then it takes the next queued `Todo` issue of this repo,
   up to `--max N` issues (default 3).
@@ -189,7 +188,7 @@ command that changes anything.
 
 ```sh
 # The repo's .hopper/conductor.json on main has, say:
-#   "lanes": {"count": 2, "reviewer": "codex", "fallback": ["claude"]}
+#   "lanes": {"count": 2, "reviewer": "codex", "fallback": ["agy-claude", "claude"]}
 git -C ~/git/app worktree add ~/git/app-lane1 origin/main
 git -C ~/git/app worktree add ~/git/app-lane2 origin/main
 rex-pair open ~/git/app-lane1 --greenlight --lane 1
@@ -197,16 +196,18 @@ rex-pair open ~/git/app-lane2 --greenlight --lane 2
 ```
 
 Each lane needs its own checkout (a `git worktree`); `open` doesn't make one. `--lane N`
-takes no `--reviewer`, `--fallback`, `--name` or `--max`: they come from the settings, which
-hopper reads from the default branch on GitHub. Options after `--` go to Claude before the
-lane's first prompt. Session names leave the owner out, so run lanes for two owners'
-same-named repos on different machines.
+takes no `--reviewers`, `--reviewer`, `--fallback`, `--name` or `--max`: they come from the
+settings, which hopper reads from the default branch on GitHub. Options after `--` go to
+Claude before the lane's first prompt. The reviewers are `lanes.reviewers`, an ordered
+list, when the settings have it; otherwise `lanes.reviewer`, then `lanes.fallback`. Session
+names leave the owner out, so run lanes for two owners' same-named repos on different
+machines.
 
 ### How a lane works
 
 | Step | What happens | Who does it |
 |---|---|---|
-| Start | `open --greenlight --lane N` gives a session named `lane-<repo>-<n>`. The count, reviewer and fallback come from `lanes` in the repo's `.hopper/conductor.json`. | `rex-pair open`, `hopper train settings` |
+| Start | `open --greenlight --lane N` gives a session named `lane-<repo>-<n>`. The count and the reviewers come from `lanes` in the repo's `.hopper/conductor.json`. | `rex-pair open`, `hopper train settings` |
 | Pick | Bumped cars first, then the queue, then `ready-for-claude`, then other unblocked items by hopper priority. Skips `needs-owner`, `owner-task`, `store-release`, `wontfix` and Needs you. The claim is locked, so two lanes never take the same item. | `hopper lane next --claim` |
 | Ready check | Before planning: is the goal clear, can the code locations be found, and is there no blocking owner question? If not, it parks with its questions and recommended answers. A bumped item skips this and works from the bump comment. | the lane |
 | Plan | An issue gets a plan. A PR item (a Dependabot bump, say) gets a car brief: what changed upstream, breaking changes, what code uses it, what to test. A major bump parks for the owner. Review to SHIP, as in greenlight. | the lane, the reviewer |
@@ -219,8 +220,8 @@ same-named repos on different machines.
 
 | Situation | What the lane does |
 |---|---|
-| One reviewer hits a usage limit | The round reruns on the next fallback reviewer, as in greenlight. |
-| Every reviewer is at its limit | The review pane waits until the earliest reset it can read in the reviewers' limit messages, plus a minute, then runs the next round itself, in the same review, on the first reviewer in the lane's order whose reset has come (the lane's own reviewer when its reset is first). `rex-pair wait` prints a `limit:` line and follows it. It parks as Needs you only when no reset time can be read, the wait would be over 12 hours (`REX_PAIR_LANE_MAX_WAIT`), or the review has already waited 3 times. Reset times without a zone are read as local time. Ctrl-C in the review pane ends a wait. |
+| One reviewer hits a usage limit, or isn't signed in | The round reruns on the next reviewer that can run. |
+| Every reviewer that can run is at its limit | The review pane waits for the first reset, however long, then runs the round itself. `rex-pair wait` prints a `limit:` line and goes on waiting. The lane never parks for this. Ctrl-C in the review pane ends a wait. |
 | A park while in plan mode (8 rounds without SHIP, say) | The lane stops, as greenlight does: plan mode can't end without SHIP. Parks before planning (not ready, a major bump) move on to the next item. |
 
 ### Duet prep, when there is one
@@ -286,59 +287,67 @@ printf '%s' "$input" | rex-pair statusline
 
 | Reviewer | Read-only by | Runs tests | Resumes its session |
 |---|---|---|---|
-| `codex` (default) | OS sandbox: it can write only to a scratch folder made for each round and deleted after it | yes, from that folder | yes |
+| `codex` | OS sandbox: it can write only to a scratch folder made for each round and deleted after it | yes, from that folder | yes |
 | `claude` | Claude Code policy: only Read, Grep, Glob; `--restricted`; no MCP | no | yes |
 | `agy` | agy permission rules for that run only: everything but reading denied; refused on a repo with agy config beyond skill text | no | yes |
 | `agy-claude` | the same as `agy`: it is agy, run on a Claude model (`claude-opus-5-5-medium` by default) | no | yes |
 
-Set a default with `REX_PAIR_REVIEWER=claude` (to set it, with a fallback order, for every
-session, see "Set your reviewer order once" below). It picks the reviewer when a review
-starts; a review keeps that reviewer, and says so if `REX_PAIR_REVIEWER` later differs.
+### Who reviews
 
-**Switching reviewers mid-review.** When a reviewer hits its usage limit, switch the review
-instead of starting over:
+There is one ordered list of reviewers. Every round and every audit runs on the first one that
+can run at that moment. The default is `agy,codex,agy-claude,claude`; a reviewer you haven't
+installed is skipped. Set your own in `~/.config/rex-pair/config.json`:
 
-```sh
-rex-pair review --run RUN --reviewer claude -- PLAN.md          # the next round, on claude
-rex-pair review --diff --run RUN --reviewer claude -- PLAN.md   # or the next audit
+```json
+{ "reviewers": ["codex", "agy", "agy-claude", "claude"] }
 ```
 
-The review keeps its ID, numbering and history. The new reviewer starts a fresh session and
-is pointed at the earlier reviews. Each round's status (and `rex-pair wait`, `rex-pair status`
-and the banner) names the reviewer that ran it. The gate counts SHIP from any reviewer for
-the plan's exact text.
+or for one session with `rex-pair open --reviewers codex,claude`. `REX_PAIR_REVIEWERS` does
+the same from the environment, and wins over the file. `rex-pair reviewers` prints the order
+and who can run now:
 
-**Automatic fallback.** Set `REX_PAIR_FALLBACK` to one reviewer or an ordered list (for
-example `REX_PAIR_FALLBACK=codex,claude rex-pair open`, which checks it and passes it on to
-the review pane). A round or audit that fails on a usage limit is then rerun, as the next
-round, on the first reviewer in the list that this review hasn't used yet and that can run.
-If that one hits a limit too, the next one takes over, and so on.
+```
+Order (from the built-in default); each round runs on the first one that is ready:
+  agy         usage limit until 2026-12-14 18:05
+  codex       ready
+  agy-claude  not signed in: run 'agy login' in a Rex pane, not over SSH
+  claude      ready
+```
+
+**Usage limits.** When a reviewer hits its limit, rex-pair records until when, in
+`~/.local/state/rex-pair/limits/` (one small file per reviewer, shared by all your sessions),
+and runs the same round again, as the next number, on the next reviewer that can run. Until
+then every session skips it; after that it is back in its place. If the message names no reset
+time, it is tried again after an hour. Having reviewed before in this review doesn't matter. If
+every reviewer that can run is at a limit, the round waits for the first reset, however long,
+and starts by itself; `rex-pair wait` waits along. If a record is wrong (you bought more usage,
+say), delete its file: a waiting review notices within seconds.
+
+**Not signed in.** Such a reviewer is skipped too, with the command that signs in. Run that in a
+Rex pane on the machine itself: agy keeps a separate login for SSH sessions, which the review
+pane doesn't see. A reviewer that fails a round over its sign-in is tried again after an hour,
+or at once with `--reviewer`.
+
+**One round on another reviewer.** `rex-pair review --run RUN --reviewer claude -- PLAN.md`
+(or with `--diff`) tries claude first for that round. If it is at a limit, the order decides,
+and one line says so.
+
+Whenever the reviewer changes, the review keeps its ID, numbering and history. The new reviewer
+always starts a fresh session, also when it reviewed earlier, and is pointed at the earlier
+reviews. `claude` as a reviewer is its own headless session in the review pane, never the
+session that wrote the plan. Each round's status (and `rex-pair wait`, `status`, `summary` and
+the banner) names the reviewer that ran it. The gate counts SHIP from any reviewer for the
+plan's exact text.
 
 agy has two separate quotas, one for Gemini models and one for Claude and GPT models
-(`agy usage` shows both). The `agy-claude` reviewer is agy on a Claude model, so a review
-that hits agy's Gemini limit can go on with agy's other quota first:
-`REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,claude`. A Gemini limit counts
-only `agy` as used; `agy-claude` hitting its own limit then moves on to codex. A review never goes back to
-a reviewer it has used, also in a later round or audit, and also one you switched to by hand.
-The banner says so at each step, and `rex-pair wait` follows every rerun. When none is left,
-`wait` prints `fallback: none left (...)`, with each entry's reason.
+(`agy usage` shows both). `agy-claude` is agy on a Claude model, so it can still run when `agy`
+is at its limit.
 
-**Set your reviewer order once.** In `~/.zshrc`:
-
-```sh
-export REX_PAIR_REVIEWER="${REX_PAIR_REVIEWER:-agy}"
-export REX_PAIR_FALLBACK="${REX_PAIR_FALLBACK:-agy-claude,codex,claude}"
-```
-
-Use the `${VAR:-default}` form: the review pane starts your shell after `rex-pair open` has
-set these, so a plain `export` would replace what `open` (or your command line) chose. A
-session started with another reviewer (`rex-pair open --reviewer codex`) leaves that one out
-of the list: here, its fallback is `agy-claude`, then `claude`.
-
-Sessions that are already open keep what `open` gave them; restarting the pane's shell
-doesn't change that. To switch one, run the same values as a plain `export` in its review
-pane, for example `export REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,claude`. Reviews
-already started keep their reviewer (`review --reviewer` moves one).
+**The older settings** still work, and mean "this one, then those": `REX_PAIR_REVIEWER` with
+`REX_PAIR_FALLBACK`, and `open --reviewer NAME --fallback LIST`. Without a fallback, the rest
+of the default order follows; `none` means no others. If your `~/.zshrc` sets them, they keep
+working; `REX_PAIR_REVIEWERS` wins. Sessions that are already open keep their order; to change
+one, `export REX_PAIR_REVIEWERS=codex,claude` in its review pane.
 
 **Model and effort.** Each reviewer uses its CLI's default model unless you set
 `REX_PAIR_AGY_MODEL`, `REX_PAIR_AGY_CLAUDE_MODEL`, `REX_PAIR_CODEX_MODEL` or
@@ -358,8 +367,8 @@ For one session, put the value on the command line instead:
 `export` it in the review pane; the next round uses it. agy's model names include the
 effort (`gemini-4-neon-medium`), so `REX_PAIR_AGY_MODEL` alone sets both. `agy-claude`
 always runs a model: `REX_PAIR_AGY_CLAUDE_MODEL`, by default `claude-opus-5-5-medium`. An agy
-model must be one `agy models` lists: `doctor` warns, `open` refuses, and a fallback chain
-skips a reviewer whose model isn't there.
+model must be one `agy models` lists: otherwise that reviewer is skipped, and `doctor` and
+`open` say so.
 
 **agy** (Google's Antigravity CLI) runs with your own agy login. A run denies every action
 but reading, whatever your agy settings allow. A repo's `.agents/skills` (agent skills,
@@ -372,8 +381,8 @@ names the file. It also refuses while your own agy config has MCP servers, hooks
 
 | Variable | Default | |
 |---|---|---|
-| `REX_PAIR_REVIEWER` | `codex` | reviewer for new reviews (`review --reviewer` switches an existing one) |
-| `REX_PAIR_FALLBACK` | unset | in the review pane: rerun a round that hits a usage limit on the next reviewer in this list (like `codex,claude`) that the review hasn't used, in the same review. `open` checks it and passes it on; `open --greenlight` sets it from `--fallback`, else from this |
+| `REX_PAIR_REVIEWERS` | the config file, else `agy,codex,agy-claude,claude` | the reviewer order (see [Who reviews](#who-reviews)). `open` passes it on to the review pane |
+| `REX_PAIR_REVIEWER`, `REX_PAIR_FALLBACK` | unset | the older way: this one, then those (`none`: no others) |
 | `REX_PAIR_TIMEOUT` | `1200` | seconds per round before the reviewer is stopped |
 | `REX_PAIR_RUBRIC` | built in | your own plan-review instructions |
 | `REX_PAIR_CLAUDE_MODEL` | Claude Code's | model for the `claude` reviewer |
@@ -384,10 +393,9 @@ names the file. It also refuses while your own agy config has MCP servers, hooks
 | `REX_PAIR_COLOR` | `auto` | colors in the review pane: `auto` (on a terminal), `always`, `never`; `NO_COLOR` turns them off |
 | `REX_PAIR_NOTIFY` | `off` | when a round finishes: `on` (desktop notification and bell), `desktop`, `bell` or `off`. `open` passes it on to the review pane |
 | `REX_PAIR_NOTIFY_BIN` | `osascript` on macOS, `notify-send` elsewhere | the desktop notifier command |
-| `REX_PAIR_GREENLIGHT` | unset | `1` turns on greenlight mode in a Claude session; `open --greenlight` sets it, with `REX_PAIR_FALLBACK` and `REX_PAIR_GREENLIGHT_MAX` |
-| `REX_PAIR_LANE`, `REX_PAIR_LANE_REPO` | unset | the lane number and its `OWNER/REPO`; `open --lane` sets them. In the review pane, `REX_PAIR_LANE` turns on waiting for a usage-limit reset |
+| `REX_PAIR_GREENLIGHT` | unset | `1` turns on greenlight mode in a Claude session; `open --greenlight` sets it, with `REX_PAIR_GREENLIGHT_MAX` |
+| `REX_PAIR_LANE`, `REX_PAIR_LANE_REPO` | unset | the lane number and its `OWNER/REPO`; `open --lane` sets them |
 | `REX_PAIR_LANE_POLL` | `600` | in `handoff`: seconds between checks for a new item |
-| `REX_PAIR_LANE_MAX_WAIT` | `43200` | in a lane: the longest wait for a usage-limit reset, in seconds |
 | `REX_PAIR_HANDOFF_IDLE` | `1800` | in `handoff`: seconds to wait for Claude's pane to go idle before giving up |
 | `REX_PAIR_PROGRAM_STATUS` | `auto` | report the review pane's state and reviewer chip to Rex (OSC 7501): `auto` (in a Rex pane on a terminal), `always`, `never` (no chip either); `rex-pair open` passes it on to the review pane |
 | `REX_PAIR_PLANS` | `~/.claude/plans` | where Claude Code keeps plans |
@@ -419,7 +427,8 @@ This removes the hook, the rule and the installed copy. Your review history stay
 |---|---|
 | The gate never blocks | The session wasn't started with `rex-pair open` (it sets `REX_PAIR=1`), or the hook is missing. Run `rex-pair doctor`. |
 | "stale lock from a process that is gone" | A review crashed. `rex-pair stop -- PLAN.md` clears it. |
-| A round ended `failed` (a usage limit, a sign-in problem) | The reviewer's own error is in the round's status and `wait` prints it. Sign in or wait, then Claude runs the next round. |
+| A round ended `failed` | The reviewer's own error is in the round's status and `wait` prints it. A usage limit or a sign-in problem goes on with the next reviewer by itself. |
+| "no reviewer can run" | `rex-pair reviewers` says why for each one. |
 | `wait` gave up (`REX_PAIR_WAIT_TIMEOUT`, default 1500 s) | The review may still be running. Run `wait` again, or end the review with `rex-pair stop --force -- PLAN.md`; plain `stop` refuses while it runs. |
 | A round ended `timeout` (`REX_PAIR_TIMEOUT`) | The reviewer was already stopped. Run the next round, or raise the limit. |
 | "could not remove the reviewer's scratch folder" | `rex-pair stop -- PLAN.md` tries again. |
@@ -450,9 +459,9 @@ And every round is kept on disk.
 **Does it slow me down?** A round takes a few minutes, depending on the reviewer and the
 plan. `REX_PAIR_TIMEOUT` caps it, and `skip` is there when you've already decided.
 
-**Which reviewer should I use?** Codex, the default: it's held read-only by an OS sandbox
-and can run the tests. Use Claude if you don't have Codex; it's read-only by policy and
-can't run tests. Use agy to review with your Google account; it's read-only by policy
+**Which reviewer should I use?** All you have, in [an order](#who-reviews). Codex is held
+read-only by an OS sandbox and can run the tests. Use Claude if you don't have Codex; it's
+read-only by policy and can't run tests. Use agy to review with your Google account; it's read-only by policy
 too, and can't run tests.
 
 **Does it work outside Rex, or on Linux?** No. It drives Rex panes, and Rex is macOS-only.

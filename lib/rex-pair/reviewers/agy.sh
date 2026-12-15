@@ -20,7 +20,9 @@
 #   - the prompt can't come from plain stdin: it is sent as one stream-json input message
 #     ({"event":"user","message":{"content":...}}) with -p= and --input-format stream-json.
 #   - the login lives under the real home folder, so agy uses the user's ~/.gemini: an
-#     empty home asks for a new sign-in. Not signed in, a run fails at once.
+#     empty home asks for a new sign-in. Over SSH it keeps a separate login (a file, not the
+#     keyring). Not signed in, a run waits for a code from the terminal; `agy login --status`
+#     tells, with exit 1 and "not signed in" (agy 1.5.30).
 #   - agy loads the repo's .agents/ folder (and .agent/, _agents/, _agent/) even from a
 #     folder added with --add-dir: rules, and MCP servers, which it starts (running their
 #     command) even with mcp(*) denied. So agy refuses a repo, or a review folder, whose
@@ -51,6 +53,17 @@ AGY_SETTINGS='{"toolPermission":"request-review","enableTerminalSandbox":true,"a
 AGY_CONFIG_DIRS=".agents .agent _agents _agent"
 
 reviewer_bin() { printf '%s' "${REX_PAIR_AGY_BIN:-agy}"; }
+
+# Not signed in, a run asks for a code on the terminal and waits, so this is asked first. It
+# is local and quick. agy from before `agy login` counts as signed in.
+REVIEWER_LOGIN="agy login"
+reviewer_signed_in() {
+  case "$("$(reviewer_bin)" --help 2>&1)" in *"  login "*) ;; *) return 0 ;; esac
+  local out
+  out="$(run_limited 10 "$(reviewer_bin)" login --status 2>&1)" && return 0
+  case "$out" in *"not signed in"*) return 1 ;; esac
+  return 0
+}
 
 # The user's own agy config, which every run loads: refuse while it can start code.
 agy_user_check() {
@@ -130,7 +143,7 @@ reviewer_check() {
     case "$h" in *"$flag"*) ;; *) die "this agy has no '$flag'; update agy (agy update)." ;; esac
   done
   agy_user_check
-  # The repo a review reads (open sets it), so a fallback chain skips agy before the round.
+  # The repo a review reads (open sets it), so a round skips agy before it starts.
   [ -z "${REX_PAIR_REPO:-}" ] || agy_folder_check "$REX_PAIR_REPO" repo
   # Last: the safety checks above need no network.
   [ -z "$REVIEWER_MODEL" ] || agy_model_check "$bin"
@@ -138,37 +151,11 @@ reviewer_check() {
 }
 
 # `agy models` fetches over the network, so it gets 10 seconds (REX_PAIR_TEST_AGY_MODELS_WAIT
-# in tests). It runs in its own process group, killed whole when time runs out, and writes to
-# a temp file, so nothing it leaves behind can hold a pipe open. Fails on timeout or error.
+# in tests). Fails on timeout or error.
 agy_models() { # BIN
-  (
-    limit="${REX_PAIR_TEST_AGY_MODELS_WAIT:-10}"
-    case "$limit" in '' | *[!0-9]*) limit=10 ;; esac
-    tmp="$(mktemp "${TMPDIR:-/tmp}/rex-pair-agy-models.XXXXXX")" || exit 1
-    set -m
-    "$1" models </dev/null >"$tmp" 2>/dev/null &
-    pid=$!
-    set +m
-    i=0
-    while kill -0 "$pid" 2>/dev/null; do
-      if [ "$i" -ge $((limit * 10)) ]; then
-        kill -TERM -- "-$pid" 2>/dev/null
-        sleep 0.2
-        kill -KILL -- "-$pid" 2>/dev/null
-        wait "$pid" 2>/dev/null
-        rm -f "$tmp"
-        exit 1
-      fi
-      sleep 0.1
-      i=$((i + 1))
-    done
-    wait "$pid" || {
-      rm -f "$tmp"
-      exit 1
-    }
-    cat "$tmp"
-    rm -f "$tmp"
-  )
+  local limit="${REX_PAIR_TEST_AGY_MODELS_WAIT:-10}"
+  case "$limit" in '' | *[!0-9]*) limit=10 ;; esac
+  run_limited "$limit" "$1" models 2>/dev/null
 }
 
 # The model must be one `agy models` lists (its first column; "Fetching..." goes to stderr).

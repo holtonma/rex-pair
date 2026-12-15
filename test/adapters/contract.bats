@@ -70,8 +70,7 @@ args_of_call() { # N -> the argv of mock call N, one per line
   run cat "$(run_dir rev-cl-resume)/round-1.review.md"
   assert_output --partial 'Mock claude review'
 
-  # Later rounds use the reviewer recorded at --start, whatever the environment says now.
-  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=codex cr_round rev-cl-resume
+  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=claude cr_round rev-cl-resume
   assert_success
   run args_of_call 2
   assert_line -- '--resume'
@@ -231,12 +230,12 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   refute_output --partial 'distinctive'
 }
 
-@test "agy: round 2 resumes the conversation from init; the reviewer stays agy" {
+@test "agy: round 2 resumes the conversation from init" {
   agy_env
   MOCK_VERDICT=HOLD cr_start rev-ag-resume
   assert_success
   assert_equal "$(jq -r .session "$(run_dir rev-ag-resume)/run.json")" agy-conv-1
-  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=codex cr_round rev-ag-resume
+  MOCK_VERDICT=SHIP REX_PAIR_REVIEWER=agy cr_round rev-ag-resume
   assert_success
   run args_of_call 2
   assert_line -- '--conversation'
@@ -661,7 +660,7 @@ skills_layout() { # DIR NAME
     # agy checks the model against `agy models`.
     env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" REX_PAIR_REVIEWER="$r" MOCK_VERDICT=HOLD \
       MOCK_MODELS="m-$r.1" "$CR" review --start --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: start failed"
-    env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" MOCK_MODELS="m-$r.1" \
+    env "REX_PAIR_${up}_MODEL=m-$r.1" "REX_PAIR_${up}_EFFORT=high" REX_PAIR_REVIEWER="$r" MOCK_MODELS="m-$r.1" \
       "$CR" review --run "rev-me-$r" -- "$other" >/dev/null 2>&1 || fail "$r: round 2 failed"
     for n in 1 2; do
       run args_of_call "$n"

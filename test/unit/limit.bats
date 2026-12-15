@@ -45,6 +45,9 @@ reset_of() { TZ="${2:-UTC}" limit_reset_epoch "$1" "$NOW"; }
   # Already past today: tomorrow.
   run reset_of 'resets at 11:30'
   assert_output $((NOW - 1800 + 86400))
+  # Just past (a clock a little off): that moment, not a day later.
+  run reset_of 'resets at 11:55'
+  assert_output $((NOW - 300))
   run reset_of 'try again at 12:00 AM'
   assert_output $((NOW + 12 * 3600))
   # In another zone, the same words mean that zone's 3 PM (UTC-5: 20:00 UTC).

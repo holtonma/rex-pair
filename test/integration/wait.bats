@@ -48,11 +48,11 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 }
 
 @test "wait: a failed round exits 1 and shows the reviewer's error" {
-  MOCK_FAIL_EVENT="usage limit reached" cr_start rev-wait-0004
+  MOCK_FAIL_EVENT="model overloaded" cr_start rev-wait-0004
   cr_wait --run rev-wait-0004 --round 1
   assert_failure 1
   assert_line 'outcome: failed'
-  assert_output --partial 'usage limit reached'
+  assert_output --partial 'model overloaded'
 }
 
 @test "wait: never falls back to an earlier round" {
@@ -163,7 +163,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 
 @test "wait: a retry after a failed round is waited for by the number next gives, not the failed one" {
   MOCK_VERDICT=HOLD cr_start rev-retry-001
-  MOCK_FAIL_EVENT="usage limit" cr_round rev-retry-001
+  MOCK_FAIL_EVENT="model overloaded" cr_round rev-retry-001
   assert_failure
   run "$CR" next --run rev-retry-001 --round -- "$PLAN"
   assert_output 3

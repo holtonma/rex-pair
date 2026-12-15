@@ -8,9 +8,10 @@
 # `stop`, the timeout and crash recovery can always end the whole group.
 
 RD="" PRE="" N="" KIND="" STATUS_FINAL="" PGID="" PGID_START="" VIEW_PID="" WATCH_PID=""
+PICKED_OVER="[]"
 STARTED="" HEAD="" DIRTY="" PLAN_SHA="" REPO="" BASE="" BASE_COMMIT="" REVIEWER_ERROR=""
 SCRATCH="" SCRATCH_LEFT="" START_EPOCH="" FALLBACK_TO="" FALLBACK_EXHAUSTED=""
-LIMIT_SEEN="" LIMIT_RESET="" LIMIT_WAIT="" LIMIT_WAIT_TO="" LIMIT_WAIT_UNTIL=""
+LIMIT_SEEN="" LIMIT_RESET="" LIMIT_WAIT=""
 
 git_head() { git -C "$1" rev-parse HEAD 2>/dev/null || printf 'none'; }
 git_dirty() {
@@ -39,7 +40,7 @@ write_status() { # outcome verdict exit_code
     --arg fallback "$FALLBACK_TO" --argjson next "$((N + 1))" \
     --argjson exhausted "${FALLBACK_EXHAUSTED:-null}" \
     --arg limit_seen "$LIMIT_SEEN" --arg limit_reset "$LIMIT_RESET" \
-    --argjson limit_wait "${LIMIT_WAIT:-null}" \
+    --argjson limit_wait "${LIMIT_WAIT:-null}" --argjson skipped "$PICKED_OVER" --arg rerun "$RERUN_WHY" \
     '{round: $round, kind: $kind, outcome: $outcome,
       verdict: (if $verdict == "" then null else $verdict end),
       exit_code: (if $code == "" then null else ($code | tonumber) end),
@@ -56,7 +57,8 @@ write_status() { # outcome verdict exit_code
       session: (if $session == "" then null else $session end),
       error: (if $error == "" then null else $error end), stderr_tail: $stderr}
      + (if $scratch_left == "" then {} else {scratch_left: $scratch_left} end)
-     + (if $fallback == "" then {} else {fallback: {reviewer: $fallback, next: $next}} end)
+     + (if $fallback == "" then {} else {fallback: {reviewer: $fallback, next: $next, why: $rerun}} end)
+     + (if $skipped == [] then {} else {skipped: $skipped} end)
      + (if $exhausted == null then {} else {fallback_exhausted: $exhausted} end)
      + (if $limit_seen == "" then {} else {limit: {reviewer: $reviewer,
           reset_epoch: (if $limit_reset == "" then null else ($limit_reset | tonumber) end)}} end)
@@ -181,155 +183,80 @@ limit_reset_epoch() { # TEXT NOW
         | select(.m != null or .ap != null) |
           hour24(.h | tonumber; .ap) as $h | ((.m // "0") | tonumber) as $mi |
           select($h != null and $mi < 60) |
-          ($midnight + $h * 3600 + $mi * 60) | if . <= $now then . + 86400 else . end)
+          ($midnight + $h * 3600 + $mi * 60) | if . <= $now - 600 then . + 86400 else . end)
     ] | first // empty' 2>/dev/null
 }
 
-# In a lane, after a usage limit with no fallback left to run: whether to wait for a reset
-# and which reviewer resumes. The order is the review's first reviewer, then
-# REX_PAIR_FALLBACK. Each one's reset is from its newest limited round in this review (this
-# round's for the reviewer that just failed). Sets LIMIT_WAIT (JSON for the status) and,
-# when waiting, LIMIT_WAIT_TO and LIMIT_WAIT_UNTIL.
-LIMIT_MAX_WAITS=3
-limit_wait_decide() {
-  local order first list r reset resets="" earliest="" until nowe waits max old_ifs
-  nowe="$(date +%s)"
-  max="${REX_PAIR_LANE_MAX_WAIT:-43200}"
-  case "$max" in '' | *[!0-9]*) max=43200 ;; esac
-  first="$(jq -r '((.switches // [])[0].from // .reviewer // "codex") | strings' "$RD/run.json" 2>/dev/null)"
-  order="${first:-$REVIEWER_NAME}"
-  list="${REX_PAIR_FALLBACK:-}"
-  if [ -n "$list" ] && [ "$list" != none ] && fallback_list_ok "$list"; then
-    old_ifs="$IFS"
-    IFS=,
-    # shellcheck disable=SC2086 # split on commas, checked to hold only [a-z0-9-]
-    set -- $list
-    IFS="$old_ifs"
-    for r in "$@"; do
-      printf '%s\n' "$order" | grep -Fxq -- "$r" || order="$order
-$r"
-    done
-  fi
-  waits="$(jq -r '.limit_waits // 0 | numbers' "$RD/run.json" 2>/dev/null)"
-  case "$waits" in '' | *[!0-9]*) waits=0 ;; esac
-  if [ "$waits" -ge "$LIMIT_MAX_WAITS" ]; then
-    LIMIT_WAIT="$(jq -n -c --arg w "waited $LIMIT_MAX_WAITS times" '{none: $w}')"
-    return 0
-  fi
-  while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    if [ "$r" = "$REVIEWER_NAME" ]; then
-      reset="$LIMIT_RESET"
-    else
-      reset="$(cat "$RD"/round-*.status.json "$RD"/diff-*.status.json 2>/dev/null |
-        jq -s -r --arg r "$r" '[.[] | objects | select(.limit.reviewer? == $r)]
-          | sort_by(.finished_at // "") | last | .limit.reset_epoch // empty | numbers | floor' 2>/dev/null)"
-    fi
-    case "$reset" in '' | *[!0-9]*) continue ;; esac
-    resets="$resets$r $reset
-"
-    if [ -z "$earliest" ] || [ "$reset" -lt "$earliest" ]; then earliest="$reset"; fi
-  done <<EOR
-$order
-EOR
-  if [ -z "$earliest" ]; then
-    LIMIT_WAIT='{"none":"no reset time"}'
-    return 0
-  fi
-  if [ $((earliest - nowe)) -gt "$max" ]; then
-    LIMIT_WAIT="$(jq -n -c --arg w "over $((max / 3600)) hours" '{none: $w}')"
-    return 0
-  fi
-  until="$earliest"
-  [ "$until" -ge "$nowe" ] || until="$nowe"
-  until=$((until + 60))
-  # The first in order whose reset has come by then: the lane's own reviewer when it can.
-  LIMIT_WAIT_TO="$(printf '%s' "$resets" | awk -v u="$until" '$2 <= u { print $1; exit }')"
-  LIMIT_WAIT_UNTIL="$until"
-  LIMIT_WAIT="$(jq -n -c --arg r "$LIMIT_WAIT_TO" --argjson u "$until" --argjson next "$((N + 1))" \
-    '{until_epoch: $u, until: ($u | todate), reviewer: $r, next: $next}')"
+# Whether text from a failed round says the reviewer isn't signed in.
+signed_out() { # TEXT
+  printf '%s\n' "$1" | LC_ALL=C grep -Eiq "$SIGNED_OUT_RE"
+}
+SIGNED_OUT_RE="authentication required|paste the authorization code|not (logged|signed) in|run /login|run '?(codex|agy|claude auth) login|401 unauthorized|oauth token (has )?(expired|been revoked)|invalid api key|refresh token (was|has|could)"
+
+# Whether the reviewer is asking for a sign-in instead of reviewing: it printed that as plain
+# text, and no event (a JSON line) yet. A review that only talks about signing in has events.
+asks_sign_in() { # PRE
+  ! LC_ALL=C grep -q '^{' "$1.events.jsonl" 2>/dev/null &&
+    cat "$1.stderr.txt" "$1.events.jsonl" 2>/dev/null | LC_ALL=C grep -Eiq "$SIGNED_OUT_RE"
 }
 
-# "until HH:MM (local), then round N on X", or why there's no wait.
-limit_wait_words() {
-  if [ -n "$LIMIT_WAIT_TO" ]; then
-    printf 'every reviewer is at its usage limit; waiting until %s, then %s %s runs on %s' \
-      "$(local_clock "$LIMIT_WAIT_UNTIL")" "$(kind_word "$KIND")" "$((N + 1))" "$LIMIT_WAIT_TO"
-  else
-    printf 'every reviewer is at its usage limit; no wait (%s)' "$(jq -r '.none // "?"' <<<"$LIMIT_WAIT")"
-  fi
-}
-
-# An epoch as local YYYY-MM-DD HH:MM.
-local_clock() { # EPOCH
-  jq -n -r --argjson e "$1" '$e | localtime | strftime("%Y-%m-%d %H:%M")' 2>/dev/null || printf '%s' "$1"
-}
-
-# Every reviewer review RD has used: the one it runs on now, and each side of every switch,
-# asked for or automatic. A review never falls back to one of them.
-review_used_reviewers() { # RD
-  jq -r '([.reviewer // "codex"] + [(.switches // [])[] | .from, .to]) | .[] | strings' "$1/run.json" 2>/dev/null
-}
-
-# Whether a round that just ended should be rerun on the next reviewer in REX_PAIR_FALLBACK:
-# it failed (or gave no verdict, with an error event) on a usage limit. The first entry
-# this review hasn't used and that passes its check is chosen. Sets FALLBACK_TO (empty: no
-# rerun), FALLBACK_NOTE (a banner line) and, when no entry is left, FALLBACK_EXHAUSTED (a
-# JSON array of {reviewer, why}, why being used or unavailable). Entries are checked in a
-# subshell, so this round's adapter stays loaded.
-FALLBACK_NOTE="" FALLBACK_EXHAUSTED=""
-fallback_decide() { # OUTCOME
-  FALLBACK_TO="" FALLBACK_NOTE="" FALLBACK_EXHAUSTED="" LIMIT_SEEN="" LIMIT_RESET=""
-  local text list fb why used skipped="" gone="[]" old_ifs
+# After a round: whether to rerun it, and who runs it (pick_reviewer, order.sh). Only a usage
+# limit or a missing sign-in does that, and it is recorded first, for every session; with no
+# record there is no rerun, so this can't go round in circles. Sets RERUN_WHY, FALLBACK_NOTE
+# (a banner line) and one of:
+#   FALLBACK_TO         who runs the next round now
+#   LIMIT_WAIT          (JSON) everyone is at a limit: the next round waits for the first reset
+#   FALLBACK_EXHAUSTED  (JSON) nobody can run, for other reasons than a limit
+RERUN_WHY="" FALLBACK_NOTE=""
+rerun_decide() { # OUTCOME
+  FALLBACK_TO="" FALLBACK_NOTE="" FALLBACK_EXHAUSTED="" LIMIT_SEEN="" LIMIT_RESET="" LIMIT_WAIT="" RERUN_WHY=""
+  local text why skipped
   case "$1" in
+    ok)
+      limit_clear "$REVIEWER_NAME" "$START_EPOCH"
+      return 0
+      ;;
     failed) text="$REVIEWER_ERROR
 $(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" ;;
     invalid) text="$REVIEWER_ERROR" ;;
     *) return 0 ;;
   esac
-  [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || return 0
-  usage_limited "$text" || return 0
-  # Recorded before any early return: a lane waits for the reset even with no fallback list.
-  LIMIT_SEEN=1
-  LIMIT_RESET="$(limit_reset_epoch "$text" "$(date +%s)")"
-  list="${REX_PAIR_FALLBACK:-}"
-  case "$list" in '' | none) return 0 ;; esac
-  if ! fallback_list_ok "$list"; then
-    FALLBACK_NOTE="usage limit on $REVIEWER_NAME; REX_PAIR_FALLBACK isn't a list of reviewers, so no fallback"
+  if usage_limited "$text"; then
+    why=limit RERUN_WHY="usage limit" LIMIT_SEEN=1
+    LIMIT_RESET="$(limit_reset_epoch "$text" "$(date +%s)")"
+  elif [ -e "$PRE.signin" ] || signed_out "$text"; then
+    why=sign-in RERUN_WHY="not signed in"
+  else
     return 0
   fi
-  used="$(review_used_reviewers "$RD")
-$REVIEWER_NAME"
-  old_ifs="$IFS"
-  IFS=,
-  # shellcheck disable=SC2086 # split on commas, checked above to hold only [a-z0-9-]
-  set -- $list
-  IFS="$old_ifs"
-  for fb in "$@"; do
-    if printf '%s\n' "$used" | grep -Fxq -- "$fb"; then
-      # The reviewer that just failed counts as used, but needs no mention.
-      [ "$fb" = "$REVIEWER_NAME" ] || skipped="$skipped; $fb was already used"
-      gone="$(jq -c --arg r "$fb" '. + [{reviewer: $r, why: "used"}]' <<<"$gone")"
-      continue
-    fi
-    if why="$( (load_reviewer "$fb" && reviewer_check) 2>&1 >/dev/null)"; then
-      FALLBACK_TO="$fb"
-      FALLBACK_NOTE="usage limit on $REVIEWER_NAME${skipped:-:}${skipped:+;} rerunning as $(kind_word "$KIND") $((N + 1)) on $fb"
-      return 0
-    fi
-    why="$(printf '%s\n' "$why" | awk 'NF { print; exit }' | head -c 200)"
-    skipped="$skipped; $fb is unavailable ($(clean_text "${why#rex-pair: }"))"
-    gone="$(jq -c --arg r "$fb" '. + [{reviewer: $r, why: "unavailable"}]' <<<"$gone")"
-  done
-  FALLBACK_NOTE="usage limit on $REVIEWER_NAME$skipped; no fallback left"
-  FALLBACK_EXHAUSTED="$gone"
-  return 0
+  if ! limit_record "$REVIEWER_NAME" "$why" "$LIMIT_RESET"; then
+    FALLBACK_NOTE="$RERUN_WHY on $REVIEWER_NAME, but $(limits_dir) can't be written; not rerunning"
+    return 0
+  fi
+  pick_reviewer
+  skipped="$(skipped_words <<<"$PICK_SKIPPED")"
+  if [ -n "$PICK" ]; then
+    FALLBACK_TO="$PICK"
+    FALLBACK_NOTE="$RERUN_WHY on $REVIEWER_NAME: rerunning as $(kind_word "$KIND") $((N + 1)) on $PICK"
+  elif [ -n "$PICK_UNTIL" ]; then
+    LIMIT_WAIT="$(jq -c --argjson u "$PICK_UNTIL" --argjson next "$((N + 1))" \
+      '{until_epoch: $u, until: ($u | todate), next: $next,
+        reviewer: ([.[] | select(.why == "limit" and .until == $u)][0].reviewer)}' <<<"$PICK_SKIPPED")"
+    FALLBACK_NOTE="$RERUN_WHY on $REVIEWER_NAME; nobody else can run now, so $(kind_word "$KIND") $((N + 1)) waits"
+  else
+    FALLBACK_EXHAUSTED="$PICK_SKIPPED"
+    FALLBACK_NOTE="$RERUN_WHY on $REVIEWER_NAME; no reviewer can run: $skipped"
+  fi
 }
 
 # Move run RD to reviewer NAME before the round named BEFORE (round-N or diff-N): a fresh
 # session (sessions belong to one CLI), and the switch kept in run.json's history.
 switch_reviewer() { # RD NAME REASON BEFORE
   local from
+  if [ "$4" = round-1 ]; then # nobody has reviewed yet: not a switch
+    jq --arg to "$2" '.reviewer = $to' "$1/run.json" | publish "$1/run.json"
+    return 0
+  fi
   from="$(jq -r '.reviewer // "codex"' "$1/run.json")"
   jq --arg to "$2" --arg from "$from" --arg reason "$3" --arg before "$4" --arg at "$(now)" \
     '.reviewer = $to | .session = null
@@ -407,6 +334,7 @@ write_patch() {
 run_round() { # RUN [round|diff] [BASE-REF]
   KIND="${2:-round}"
   RD="$PLANDIR/runs/$1"
+  PICKED_OVER="$PICK_SKIPPED" # this round's; rerun_decide picks again for the next one
   REPO="$(jq -r '.repo' "$RD/run.json")"
   [ -d "$REPO" ] || die "the review's repo is gone: $REPO"
   if [ "$KIND" = diff ]; then
@@ -499,11 +427,20 @@ run_round() { # RUN [round|diff] [BASE-REF]
   ) &
   VIEW_PID=$!
 
-  # Time limit: end the whole group, then mark it.
+  # Time limit: end the whole group, then mark it. A reviewer that asks for a sign-in gets no
+  # answer here, so it is ended at once.
   (
     t=0
     while [ "$t" -lt "$TIMEOUT" ]; do
       kill -0 "$me" 2>/dev/null || exit 0
+      if asks_sign_in "$PRE"; then
+        : >"$PRE.signin"
+        kill -TERM -- "-$PGID" 2>/dev/null
+        kill -CONT -- "-$PGID" 2>/dev/null # one stopped at a terminal prompt gets the TERM too
+        sleep 2
+        kill -KILL -- "-$PGID" 2>/dev/null
+        exit 0
+      fi
       sleep 1
       t=$((t + 1))
     done
@@ -534,6 +471,8 @@ run_round() { # RUN [round|diff] [BASE-REF]
   fi
   REVIEWER_ERROR="$(reviewer_error "$PRE.events.jsonl" | tr -d '\r' | cut -c 1-600)"
 
+  [ ! -e "$PRE.signin" ] || REVIEWER_ERROR="$REVIEWER_NAME is $(sign_in_words "$REVIEWER_NAME")"
+
   # Publish the review, then the status.
   [ -s "$out" ] || reviewer_final_message "$PRE.events.jsonl" "$out"
   local verdict="" outcome
@@ -542,7 +481,9 @@ run_round() { # RUN [round|diff] [BASE-REF]
     verdict="$(parse_verdict "$PRE.review.md")"
   fi
   rm -f "$out"
-  if [ -e "$PRE.timedout" ]; then
+  if [ -e "$PRE.signin" ]; then
+    outcome=failed
+  elif [ -e "$PRE.timedout" ]; then
     outcome=timeout
   elif [ "$code" -ne 0 ]; then
     outcome=failed
@@ -551,12 +492,8 @@ run_round() { # RUN [round|diff] [BASE-REF]
   else
     outcome=ok
   fi
-  # Decided before the final status, so a waiter never sees the failure without its fallback.
-  fallback_decide "$outcome"
-  LIMIT_WAIT="" LIMIT_WAIT_TO="" LIMIT_WAIT_UNTIL=""
-  if [ -n "$LIMIT_SEEN" ] && [ -z "$FALLBACK_TO" ] && [ -n "${REX_PAIR_LANE:-}" ]; then
-    limit_wait_decide
-  fi
+  # Decided before the final status, so a waiter never sees the failure without its rerun.
+  rerun_decide "$outcome"
   write_status "$outcome" "$verdict" "$code"
   STATUS_FINAL=1
   drop_lock
@@ -564,7 +501,6 @@ run_round() { # RUN [round|diff] [BASE-REF]
   [ -n "$err" ] || err="$(awk 'NF { l = $0 } END { print l }' "$PRE.stderr.txt" 2>/dev/null)"
   print_banner "$outcome" "$verdict" "$KIND" "$N" "$(($(date +%s) - START_EPOCH))" "$err" "$PRE.review.md" "$REVIEWER_NAME"
   [ -n "$FALLBACK_NOTE" ] && printf '    fallback %s\n' "$FALLBACK_NOTE"
-  [ -n "$LIMIT_WAIT" ] && printf '    limit %s\n' "$(limit_wait_words)"
   if [ "$outcome" = ok ]; then program_status "done"; else program_status error; fi
   notify_round "$outcome" "$verdict" "$KIND" "$N" "${REAL##*/}" "$PRE.review.md" || true
   [ "$outcome" = ok ]

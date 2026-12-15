@@ -68,11 +68,12 @@ summary_item() { # RUNDIR round|diff N
        | if type == "number" and . == floor and . > 0 and . < 1000000 then .
          elif type == "string" and test("^[1-9][0-9]{0,5}$") then tonumber
          else null end),
+     fallback_why: (if (try $s.fallback.why catch null) == "not signed in" then "not signed in" else "usage limit" end),
      limit_wait: ((try $s.limit_wait catch null)
        | if type == "object" and (.until | type) == "string"
            and (.until | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
            and (.next | type) == "number" and .next == (.next | floor) and .next > 0 and .next < 1000000
-         then {until: .until, next: .next, reviewer: (.reviewer | name)} else null end)}'
+         then {until: .until, next: .next} else null end)}'
 }
 
 # The review's JSON record.
@@ -98,7 +99,8 @@ summary_record() { # RUNDIR RUN
                           then capture("^(?<k>[a-z]+)-(?<n>[0-9]+)$")
                                | (if .k == "diff" then "audit" else "round" end) + " " + .n
                           else null end),
-                   reason: (.reason | if . == "asked" or . == "usage limit" or . == "limit reset" then . else null end)}))),
+                   reason: (.reason | if . == "asked" or . == "usage limit" or . == "limit reset" or . == "not signed in"
+                            or . == "unavailable" or . == "first in the order" then . else null end)}))),
      items: $items}'
 }
 
@@ -123,8 +125,8 @@ summary_markdown() {
              + " | \(.reviewer)"
              + (if .model or .effort then " (" + ([(.model // empty | "`\(.)`"), (.effort // empty)] | join(", ")) + ")" else "" end)
              + " | \(.result)"
-             + (if .fallback_next then " (usage limit; rerun as \(if .kind == "audit" then "audit" else "round" end) \(.fallback_next))" else "" end)
-             + (if .limit_wait then " (usage limit; waited until \(.limit_wait.until) for \(if .kind == "audit" then "audit" else "round" end) \(.limit_wait.next) on \(.limit_wait.reviewer))" else "" end)
+             + (if .fallback_next then " (\(.fallback_why); rerun as \(if .kind == "audit" then "audit" else "round" end) \(.fallback_next))" else "" end)
+             + (if .limit_wait then " (usage limit; waited until \(.limit_wait.until) for \(if .kind == "audit" then "audit" else "round" end) \(.limit_wait.next))" else "" end)
              + " | \(if .review then .findings_total else "–" end) |\n"] | join(""))
        end)
     + ([$r.items[] | select(.findings_total > 0) |

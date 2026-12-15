@@ -7,15 +7,27 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- One reviewer order. `REX_PAIR_REVIEWERS=agy,codex,agy-claude,claude` (also the built-in
+  default), `open --reviewers LIST`, `"reviewers"` in `~/.config/rex-pair/config.json`, or
+  `lanes.reviewers` in a lane's settings. Every round and audit runs on the first reviewer in
+  it that can run now, whatever the review used before. `--reviewer`, `--fallback`,
+  `REX_PAIR_REVIEWER`, `REX_PAIR_FALLBACK`, `lanes.reviewer` and `lanes.fallback` still work:
+  this one, then those. ([#53](https://github.com/holtonma/rex-pair/issues/53))
+- Usage limits are remembered for all your sessions, in `~/.local/state/rex-pair/limits/`:
+  until the reset the reviewer named, or for an hour. When every reviewer that can run is at
+  its limit, the round waits for the first reset, however long, and starts by itself; `wait`,
+  `status` and the status line say so. ([#53](https://github.com/holtonma/rex-pair/issues/53))
+- `rex-pair reviewers` prints the order and who can run now; `doctor` and `open` report the
+  same. ([#53](https://github.com/holtonma/rex-pair/issues/53))
+- A reviewer that isn't signed in is skipped, with the command that signs in. One that stops at
+  a sign-in prompt is ended within seconds instead of at the time limit, and the round goes on
+  with the next. ([#50](https://github.com/holtonma/rex-pair/issues/50))
 - Release-train lanes: `rex-pair open --greenlight --lane N` starts a greenlight session that
   keeps taking items in one repo, with its reviewer and fallback from `lanes` in the repo's
   `.hopper/conductor.json` and a session named `lane-<repo>-<n>`. After each item Claude runs
   `rex-pair handoff` in the review pane, which waits for Claude's pane to be idle and for
   `hopper lane next` to have an item, then sends `/clear` and the lane prompt. The rule
-  covers ready checks, PR items (car briefs, major bumps park), train bumps and reverts. In
-  a lane, a round that hits a usage limit with no fallback left waits for the earliest
-  reset (up to 12 hours, 3 times per review) and reruns itself; `wait` follows it and
-  `summary` records it. ([#42](https://github.com/holtonma/rex-pair/issues/42))
+  covers ready checks, PR items (car briefs, major bumps park), train bumps and reverts. ([#42](https://github.com/holtonma/rex-pair/issues/42))
 - An `agy-claude` reviewer: agy on a Claude model (`REX_PAIR_AGY_CLAUDE_MODEL`, default
   `claude-opus-5-5-medium`), which uses agy's separate Claude quota. With
   `REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,claude`, a review that hits agy's
@@ -23,6 +35,15 @@ All notable changes to this project are documented here. The format follows
   settings and checks as `agy`. ([#41](https://github.com/holtonma/rex-pair/issues/41))
 
 ### Changed
+- A review no longer keeps its reviewer: the order decides for each round. `review --reviewer
+  NAME` tries NAME first for that round only. Coming back to a reviewer starts a fresh session
+  that reads the earlier reviews. ([#53](https://github.com/holtonma/rex-pair/issues/53))
+- `open` skips a reviewer that can't run here, and says so, instead of refusing; it refuses when
+  none can, or when the one named with `--reviewer` can't. With only a reviewer set, the rest
+  of the default order follows it (`--fallback none` for no others). `--fallback` no longer
+  needs `--greenlight`. ([#53](https://github.com/holtonma/rex-pair/issues/53))
+- Gone: `fallback: none left` and `limit: no wait`, the 3-wait and 12-hour caps, and
+  `REX_PAIR_LANE_MAX_WAIT`. ([#53](https://github.com/holtonma/rex-pair/issues/53))
 - The agy reviewers check their model against `agy models`: `doctor` warns, `open` refuses,
   and a fallback chain skips a reviewer whose model agy doesn't list. If agy can't list its
   models, or takes more than 10 seconds, the check doesn't refuse.

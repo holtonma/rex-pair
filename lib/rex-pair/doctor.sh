@@ -29,22 +29,37 @@ cmd_doctor() {
     return 1
   }
 
-  # Reviewers: each is optional, but at least one must work.
-  local f name msg ro usable=0
+  # Reviewers: each is optional, but at least one on the order must work. The same state as
+  # every round, `open` and `rex-pair reviewers` use.
+  local f name ro usable="," order ok=0
   for f in "$LIB_DIR"/reviewers/*.sh; do
     name="$(basename "$f" .sh)"
-    if msg="$( (load_reviewer "$name" && reviewer_check) 2>&1)"; then
-      ro="$( (load_reviewer "$name" && printf '%s%s' "$REVIEWER_READONLY" "${REVIEWER_SCRATCH:+, except a scratch folder}") 2>/dev/null)"
-      doc_ok "reviewer $name (read-only by $ro)"
-      usable=1
-    else
-      doc_warn "reviewer $name: ${msg#rex-pair: }"
-    fi
+    reviewer_state "$name"
+    case "$RS" in
+      ready)
+        ro="$( (load_reviewer "$name" && printf '%s%s' "$REVIEWER_READONLY" "${REVIEWER_SCRATCH:+, except a scratch folder}") 2>/dev/null)"
+        doc_ok "reviewer $name (read-only by $ro)"
+        usable="$usable$name,"
+        ;;
+      limit)
+        doc_warn "reviewer $name: usage limit until $(local_clock "$RS_UNTIL"); rounds skip it until then"
+        usable="$usable$name,"
+        ;;
+      *) doc_warn "reviewer $name: $RS_WHY" ;;
+    esac
   done
-  [ "$usable" = 1 ] || doc_fail "no reviewer CLI works; install Codex, Claude Code or the Antigravity CLI (agy)"
-  name="${REX_PAIR_REVIEWER:-codex}"
-  if ! (load_reviewer "$name" && reviewer_check) >/dev/null 2>&1; then
-    doc_warn "the default reviewer ($name) doesn't work; use rex-pair open --reviewer NAME, or set REX_PAIR_REVIEWER"
+  if order="$( (reviewer_order && printf '%s' "$ORDER") 2>&1)"; then
+    reviewer_order
+    for name in ${ORDER//,/ }; do
+      case "$usable" in *",$name,"*) ok=1 ;; esac
+    done
+    if [ "$ok" = 1 ]; then
+      doc_ok "reviewer order: $(order_words "$ORDER") (from $ORDER_SRC)"
+    else
+      doc_fail "no reviewer CLI works for the order $(order_words "$ORDER") (from $ORDER_SRC); install and sign in to Codex, Claude Code or the Antigravity CLI (agy)"
+    fi
+  else
+    doc_fail "reviewer order: ${order#rex-pair: }"
   fi
 
   # The installed hook, settings entry and rule, and that they point at this rex-pair.
