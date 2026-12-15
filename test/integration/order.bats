@@ -417,6 +417,116 @@ old_session() { export REX_PAIR_REVIEWER=agy REX_PAIR_FALLBACK=agy-claude,codex,
   assert_equal "$(status_of rev-no-0002 'fallback_exhausted // "none"' round-1)" none
 }
 
+# ---- A reviewer that fails by itself -----------------------------------------------------------
+# It crashed, timed out or left no review: skipped for an hour, and the round goes on.
+
+# REX_PAIR_<NAME>_BIN for a reviewer that passes its checks, then crashes in every review.
+crashing() { # NAME VARIABLE
+  local f="$BATS_TEST_TMPDIR/crash-$1"
+  # shellcheck disable=SC2016 # expanded by the wrapper
+  printf '%s\n' '#!/bin/bash' "real=$(printf '%q' "$REPO_ROOT/test/fixtures/bin/$1")" \
+    'case " $* " in *" --help "* | " login "* | " auth "* | *" models "*) exec "$real" "$@" ;; esac' \
+    'echo "panic: the reviewer crashed (exit 101)" >&2' 'exit 101' >"$f"
+  chmod +x "$f"
+  export "$2=$f"
+}
+
+@test "agy failing in a git worktree goes to codex, with nothing asked or parked" {
+  WT="$BATS_TEST_TMPDIR/wt"
+  git -C "$TREPO" worktree add -q "$WT" 2>/dev/null
+  export REX_PAIR_REPO="$WT" MOCK_AGY_DENY_GIT=1
+  cr_start rev-err-wt01
+  assert_success
+  assert_output --partial 'fallback reviewer error on agy: rerunning as round 2 on codex'
+  assert_equal "$(status_of rev-err-wt01 outcome round-1)" invalid
+  assert_equal "$(last_is rev-err-wt01)" "codex HOLD"
+  cr_wait --run rev-err-wt01 --round 1
+  assert_success
+  assert_line 'fallback: round 1 failed on agy (reviewer error); round 2 runs on codex'
+  assert_line 'verdict: HOLD'
+  refute_output --partial 'no reviewer can run'
+  # Known now: the next round skips agy, and says why.
+  cr_round rev-err-wt01
+  assert_success
+  assert_output --partial 'skipped agy (failed its last round (no review: jetski: no output produced'
+  assert_equal "$(last_is rev-err-wt01)" "codex HOLD"
+  run "$CR" reviewers
+  assert_line --regexp '^  agy +failed its last round \(no review: jetski: no output produced.*\); skipped until '
+  assert_line --regexp '^  codex +ready$'
+  run "$CR" summary --run rev-err-wt01 -- "$PLAN"
+  assert_output --partial 'then codex from round 2 (reviewer error)'
+}
+
+@test "a reviewer that crashes: the round goes on to the next, and later rounds skip it for an hour" {
+  crashing codex REX_PAIR_CODEX_BIN
+  export REX_PAIR_REVIEWERS=codex,claude
+  t="$(date +%s)"
+  cr_start rev-err-cr01
+  assert_success
+  assert_equal "$(status_of rev-err-cr01 outcome round-1)" failed
+  assert_equal "$(status_of rev-err-cr01 fallback.why round-1)" 'reviewer error'
+  assert_equal "$(last_is rev-err-cr01)" "claude HOLD"
+  assert_equal "$(limit_record_of codex .why)" error
+  assert_equal "$(limit_record_of codex .detail)" 'exit code 101: panic: the reviewer crashed (exit 101)'
+  until="$(limit_record_of codex .until)"
+  assert [ "$until" -ge $((t + 3600)) ]
+  assert [ "$until" -le $((t + 3660)) ]
+  cr_round rev-err-cr01
+  assert_success
+  assert_equal "$(last_is rev-err-cr01)" "claude HOLD"
+  assert_equal "$(last_round rev-err-cr01)" 3
+  # Asked for by name, the record is ignored: the user may have fixed it.
+  export REX_PAIR_CODEX_BIN="$REPO_ROOT/test/fixtures/bin/codex"
+  run "$CR" review --run rev-err-cr01 --reviewer codex -- "$PLAN"
+  assert_success
+  assert_equal "$(last_is rev-err-cr01)" "codex HOLD"
+  assert [ ! -e "$(record_file codex)" ]
+}
+
+@test "two broken reviewers: each tried once, then an ordinary failed round, not a park" {
+  crashing codex REX_PAIR_CODEX_BIN
+  crashing claude REX_PAIR_CLAUDE_BIN
+  export REX_PAIR_REVIEWERS=codex,claude
+  cr_start rev-err-cr02
+  assert_failure
+  assert_output --partial 'fallback reviewer error on claude; no other reviewer can run now: codex (failed its last round (exit code 101'
+  assert_equal "$(last_round rev-err-cr02)" 2
+  assert_equal "$(status_of rev-err-cr02 'fallback_exhausted // "none"' round-2)" none
+  cr_wait --run rev-err-cr02 --round 1
+  assert_failure
+  assert_line 'fallback: round 1 failed on codex (reviewer error); round 2 runs on claude'
+  assert_line 'outcome: failed'
+  refute_output --partial 'no reviewer can run'
+  # The retry by hand tries the first one again (here fixed), rather than refusing.
+  export REX_PAIR_CODEX_BIN="$REPO_ROOT/test/fixtures/bin/codex"
+  cr_round rev-err-cr02
+  assert_success
+  assert_output --partial 'no other reviewer is free; trying codex again after its failed round.'
+  assert_equal "$(last_is rev-err-cr02)" "codex HOLD"
+}
+
+@test "a review without a verdict is no reviewer error: left to the usual retry" {
+  export REX_PAIR_REVIEWERS=codex,claude
+  MOCK_VERDICT=none cr_start rev-err-iv01
+  assert_failure
+  assert_equal "$(status_of rev-err-iv01 outcome round-1)" invalid
+  assert_equal "$(last_round rev-err-iv01)" 1
+  assert [ ! -e "$(record_file codex)" ]
+}
+
+@test "a reviewer that times out: the round goes on to the next" {
+  export REX_PAIR_REVIEWERS=agy,codex
+  REX_PAIR_TIMEOUT=2 MOCK_SLEEP=6 cr_start rev-err-to01
+  # agy timed out; codex too (the same sleep), and with nobody left it ends there.
+  assert_equal "$(status_of rev-err-to01 outcome round-1)" timeout
+  assert_equal "$(status_of rev-err-to01 fallback.reviewer round-1)" codex
+  assert_equal "$(status_of rev-err-to01 reviewer round-2)" codex
+  assert_equal "$(last_round rev-err-to01)" 2
+  assert_output --partial 'fallback reviewer error on agy: rerunning as round 2 on codex'
+  run limit_record_of agy .detail
+  assert_output --regexp '^timed out after [0-9]+s$'
+}
+
 # ---- Where the order comes from ----------------------------------------------------------------
 
 @test "reviewers: prints the order and each one's state" {

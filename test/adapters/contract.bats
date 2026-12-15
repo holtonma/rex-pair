@@ -219,6 +219,64 @@ field_of_call() { # N NAME -> a line NAME=value of mock call N (resume, cwd, std
   assert_equal "$(jq -r '.permissions.allow // [] | length' <<<"$settings")" 0
 }
 
+# The --add-dir values of mock call N, one per line.
+add_dirs_of_call() { args_of_call "$1" | awk 'p { print; p = 0 } $0 == "--add-dir" { p = 1 }'; }
+
+# A worktree of TREPO, which the review reads.
+use_worktree() {
+  WT="$BATS_TEST_TMPDIR/wt"
+  git -C "$TREPO" worktree add -q "$WT" 2>/dev/null
+  export REX_PAIR_REPO="$WT"
+  GITDIR="$(cd -P "$TREPO/.git" && pwd -P)"
+}
+
+@test "agy: a plain clone gets one --add-dir, the review folder" {
+  agy_env
+  cr_start rev-ag-clone1
+  assert_success
+  assert_equal "$(add_dirs_of_call 1)" "$(run_dir rev-ag-clone1)"
+}
+
+@test "agy: in a git worktree, the shared git folder is added too, and a round gets a verdict (#46)" {
+  for r in agy agy-claude; do
+    : >"$MOCK_LOG"
+    use_worktree
+    MOCK_VERDICT=HOLD REX_PAIR_REVIEWER="$r" REX_PAIR_FALLBACK=none cr_start "rev-ag-wt-$r"
+    assert_success
+    assert_equal "$(status_of "rev-ag-wt-$r" verdict round-1)" HOLD
+    assert_equal "$(field_of_call 1 cwd)" "$(cd -P "$WT" && pwd -P)"
+    run add_dirs_of_call 1
+    assert_line "$(run_dir "rev-ag-wt-$r")"
+    assert_line "$GITDIR"
+    assert_equal "${#lines[@]}" 2
+    # A resumed round carries it too.
+    MOCK_VERDICT=SHIP REX_PAIR_REVIEWER="$r" REX_PAIR_FALLBACK=none cr_round "rev-ag-wt-$r"
+    assert_success
+    assert_equal "$(field_of_call 2 resume)" agy-conv-1
+    run add_dirs_of_call 2
+    assert_line "$GITDIR"
+    git -C "$TREPO" worktree remove --force "$WT"
+  done
+}
+
+@test "agy: agy config in the shared git folder or the main checkout refuses, naming it" {
+  agy_env
+  use_worktree
+  mkdir "$GITDIR/.agents"
+  printf '{}' >"$GITDIR/.agents/mcp_config.json"
+  cr_start rev-ag-wtcfg1
+  assert_failure
+  assert_output --partial "agy would load $GITDIR/.agents/mcp_config.json from the repo's git folder"
+  rm -r "${GITDIR:?}/.agents"
+  # The main checkout's own, untracked.
+  mkdir "$TREPO/.agent"
+  printf '{}' >"$TREPO/.agent/hooks.json"
+  cr_start rev-ag-wtcfg2
+  assert_failure
+  assert_output --partial "from the main checkout"
+  assert [ ! -s "$MOCK_LOG" ]
+}
+
 @test "agy: the prompt arrives as one stream-json message on stdin, never as an argument" {
   agy_env
   printf '# Plan\n\nA very distinctive plan sentence.\n' >"$PLAN"

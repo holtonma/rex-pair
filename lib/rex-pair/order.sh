@@ -9,7 +9,8 @@
 # what the review used before.
 #
 # Limit records: one small JSON file per reviewer, shared by all of the user's sessions:
-# {why: "limit" | "sign-in", until: EPOCH, seen: EPOCH}. Each is replaced whole (publish),
+# {why: "limit" | "sign-in" | "error", until: EPOCH, seen: EPOCH, detail: TEXT}. "error" is
+# a round the reviewer itself failed (crashed, timed out, no review): skipped for an hour. Each is replaced whole (publish),
 # so sessions writing at once need no lock and can't lose each other's reviewers. A record
 # that can't be read counts as none, and the next limit rewrites it.
 
@@ -90,24 +91,28 @@ order_words() { printf '%s' "$1" | sed 's/,/, then /g'; }
 
 # ---- Limit records --------------------------------------------------------------------------
 
-# Reviewer NAME's record while it still holds: sets LIMIT_WHY (limit | sign-in) and
-# LIMIT_UNTIL, or returns 1. One with a time that makes no sense counts as none.
-LIMIT_WHY="" LIMIT_UNTIL=""
+# Reviewer NAME's record while it still holds: sets LIMIT_WHY (limit | sign-in | error),
+# LIMIT_UNTIL and LIMIT_DETAIL, or returns 1. One with a time that makes no sense counts as
+# none.
+LIMIT_WHY="" LIMIT_UNTIL="" LIMIT_DETAIL=""
 limit_active() { # NAME
   local rec t
-  LIMIT_WHY="" LIMIT_UNTIL=""
+  LIMIT_WHY="" LIMIT_UNTIL="" LIMIT_DETAIL=""
   t="$(date +%s)"
   rec="$(jq -r --argjson now "$t" --argjson max "$((LIMIT_MAX_RESET + 60))" '
     select(type == "object" and (.until | type) == "number" and .until > $now and .until <= $now + $max
-           and (.why == "limit" or .why == "sign-in")) | "\(.why) \(.until | floor)"' \
+           and (.why == "limit" or .why == "sign-in" or .why == "error"))
+    | "\(.why) \(.until | floor) \(.detail // "" | tostring | .[0:300])"' \
     "$(limits_dir)/$1.json" 2>/dev/null | head -n 1)"
   [ -n "$rec" ] || return 1
-  LIMIT_WHY="${rec%% *}" LIMIT_UNTIL="${rec#* }"
+  LIMIT_WHY="${rec%% *}" rec="${rec#* }"
+  LIMIT_UNTIL="${rec%% *}" LIMIT_DETAIL="$(clean_text "${rec#* }")"
 }
 
 # Record that NAME can't run until RESET plus a minute (the times CLIs print are rounded),
-# or for an hour when RESET is empty or makes no sense. Returns 1 if that couldn't be saved.
-limit_record() { # NAME limit|sign-in [RESET-EPOCH]
+# or for an hour when RESET is empty or makes no sense. DETAIL says why, for an error.
+# Returns 1 if that couldn't be saved.
+limit_record() { # NAME limit|sign-in|error [RESET-EPOCH] [DETAIL]
   local t until dir
   t="$(date +%s)"
   until=$((t + LIMIT_RETRY))
@@ -118,8 +123,8 @@ limit_record() { # NAME limit|sign-in [RESET-EPOCH]
   fi
   dir="$(limits_dir)"
   mkdir -p "$dir" 2>/dev/null || return 1
-  jq -n --arg why "$2" --argjson until "$until" --argjson seen "$t" \
-    '{why: $why, until: $until, seen: $seen}' 2>/dev/null | publish "$dir/$1.json" 2>/dev/null
+  jq -n --arg why "$2" --argjson until "$until" --argjson seen "$t" --arg detail "${4:-}" \
+    '{why: $why, until: $until, seen: $seen} + (if $detail == "" then {} else {detail: $detail[0:300]} end)' 2>/dev/null | publish "$dir/$1.json" 2>/dev/null
   limit_active "$1"
 }
 
@@ -134,9 +139,10 @@ limit_clear() { # NAME SINCE-EPOCH
 
 # ---- Choosing -------------------------------------------------------------------------------
 
-# Reviewer NAME now. Sets RS to ready, limit (until RS_UNTIL), sign-in or unavailable, and
-# RS_WHY to one line about the last two. With "asked", a recorded sign-in problem is ignored:
-# the user may just have signed in. Checked in a subshell, so this shell keeps its adapter.
+# Reviewer NAME now. Sets RS to ready, limit (until RS_UNTIL), sign-in, error (it failed its
+# last round; skipped until RS_UNTIL) or unavailable, and RS_WHY to one line about the last
+# three. With "asked", a recorded sign-in problem or error is ignored: the user may just
+# have fixed it. Checked in a subshell, so this shell keeps its adapter.
 RS="" RS_UNTIL="" RS_WHY=""
 reviewer_state() { # NAME [asked]
   local code
@@ -144,6 +150,10 @@ reviewer_state() { # NAME [asked]
   if limit_active "$1"; then
     if [ "$LIMIT_WHY" = limit ]; then
       RS=limit RS_UNTIL="$LIMIT_UNTIL"
+      return 0
+    elif [ "${2:-}" != asked ] && [ "$LIMIT_WHY" = error ]; then
+      RS=error RS_UNTIL="$LIMIT_UNTIL"
+      RS_WHY="failed its last round (${LIMIT_DETAIL:-no detail}); skipped until $(local_clock "$LIMIT_UNTIL")"
       return 0
     elif [ "${2:-}" != asked ]; then
       RS=sign-in RS_UNTIL="$LIMIT_UNTIL" RS_WHY="$(sign_in_words "$1")"
@@ -177,7 +187,9 @@ sign_in_words() { # NAME
   printf "not signed in: run '%s' in a Rex pane, not over SSH" "${how:-$1}"
 }
 
-# Choose who runs next: ASKED, if given, then the order. Sets PICK (empty: nobody can now),
+# Choose who runs next: ASKED, if given, then the order. A reviewer that failed its last
+# round is skipped here; only a round started by hand may go back to it (last_resort).
+# Sets PICK (empty: nobody can now),
 # PICK_SKIPPED (a JSON array of {reviewer, why, until, detail}, those passed over) and, when
 # nobody can but some only wait for a limit, PICK_UNTIL (the earliest reset).
 PICK="" PICK_SKIPPED="[]" PICK_UNTIL=""
@@ -203,6 +215,19 @@ pick_reviewer() { # [ASKED]
     if [ -z "$PICK_UNTIL" ] || [ "$RS_UNTIL" -lt "$PICK_UNTIL" ]; then PICK_UNTIL="$RS_UNTIL"; fi
   done
   return 0
+}
+
+# No reviewer is ready, but some only failed their last round: a round started by hand (not
+# a rerun) tries the first of them again, so one broken run can't lock a reviewer out of a
+# review that has no other. Sets PICK, and drops it from PICK_SKIPPED.
+last_resort() {
+  local r
+  [ -z "$PICK" ] || return 0
+  r="$(jq -r '[.[] | select(.why == "error")][0].reviewer // empty' <<<"$PICK_SKIPPED")"
+  [ -n "$r" ] || return 0
+  PICK="$r" PICK_UNTIL=""
+  PICK_SKIPPED="$(jq -c --arg r "$r" 'map(select(.reviewer != $r))' <<<"$PICK_SKIPPED")"
+  printf 'rex-pair: no other reviewer is free; trying %s again after its failed round.\n' "$r"
 }
 
 # "agy (usage limit until 2026-01-31 15:05), codex (codex is not on PATH ...)", from a
@@ -288,7 +313,7 @@ cmd_reviewers() {
     case "$RS" in
       ready) printf '  %-11s ready\n' "$r" ;;
       limit) printf '  %-11s usage limit until %s\n' "$r" "$(local_clock "$RS_UNTIL")" ;;
-      sign-in) printf '  %-11s %s\n' "$r" "$RS_WHY" ;;
+      sign-in | error) printf '  %-11s %s\n' "$r" "$RS_WHY" ;;
       *) printf "  %-11s can't run: %s\n" "$r" "$RS_WHY" ;;
     esac
   done

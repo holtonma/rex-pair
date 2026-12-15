@@ -239,6 +239,8 @@ cmd_review() {
     REX_PAIR_REPO="$(jq -r '.repo // ""' "$rd/run.json")"
   fi
   pick_reviewer "$want"
+  # A rerun (review_rerun sets the reason) never goes back to a reviewer that just failed.
+  [ -n "${REX_PAIR_SWITCH_REASON:-}" ] || last_resort
   [ -n "$PICK$PICK_UNTIL" ] || die "no reviewer can run: $(skipped_words <<<"$PICK_SKIPPED")."
 
   take_lock
@@ -260,7 +262,7 @@ cmd_review() {
     reason="${REX_PAIR_SWITCH_REASON:-}"
     if [ -z "$reason" ] && [ "$PICK" = "$want" ]; then reason=asked; fi
     [ -n "$reason" ] || reason="$(jq -r --arg r "$cur" '([.[] | select(.reviewer == $r)][0].why) as $w
-      | {"limit": "usage limit", "sign-in": "not signed in", "unavailable": "unavailable"}[$w // ""] // "first in the order"' \
+      | {"limit": "usage limit", "sign-in": "not signed in", "error": "reviewer error", "unavailable": "unavailable"}[$w // ""] // "first in the order"' \
       <<<"$PICK_SKIPPED")"
     switch_reviewer "$rd" "$PICK" "$reason" "$kind-$(next_number "$run" "$kind")"
     printf 'rex-pair: review %s switches from %s to %s (fresh session; it reads the earlier reviews).\n' "$run" "$cur" "$PICK"

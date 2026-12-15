@@ -328,6 +328,12 @@ Rex pane on the machine itself: agy keeps a separate login for SSH sessions, whi
 pane doesn't see. A reviewer that fails a round over its sign-in is tried again after an hour,
 or at once with `--reviewer`.
 
+**A reviewer that fails by itself.** A round the reviewer crashes on, times out on, or ends
+with no review at all is run again on the next reviewer, the same way, and every session skips
+that reviewer for an hour (`rex-pair reviewers` shows why). A review that has no verdict line
+is not that: it fails as before, for one retry. When no other reviewer can run, the round
+simply fails; a retry started by hand then tries the failed reviewer again.
+
 **One round on another reviewer.** `rex-pair review --run RUN --reviewer claude -- PLAN.md`
 (or with `--diff`) tries claude first for that round. If it is at a limit, the order decides,
 and one line says so.
@@ -375,7 +381,9 @@ but reading, whatever your agy settings allow. A repo's `.agents/skills` (agent 
 such as openspec's) is fine. Anything else in a repo's agy config folder (`.agents/` and
 similar) refuses the review, because agy would start an MCP server listed there; the message
 names the file. It also refuses while your own agy config has MCP servers, hooks or plugins. See
-[SECURITY.md](SECURITY.md).
+[SECURITY.md](SECURITY.md). In a `git worktree` (or a checkout with its git folder elsewhere),
+agy also gets read access to the git folders outside the repo, which it needs to read `.git`;
+agy config there, or in the main checkout, refuses the same way.
 
 ## Configuration
 

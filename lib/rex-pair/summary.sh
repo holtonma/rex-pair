@@ -68,7 +68,8 @@ summary_item() { # RUNDIR round|diff N
        | if type == "number" and . == floor and . > 0 and . < 1000000 then .
          elif type == "string" and test("^[1-9][0-9]{0,5}$") then tonumber
          else null end),
-     fallback_why: (if (try $s.fallback.why catch null) == "not signed in" then "not signed in" else "usage limit" end),
+     fallback_why: ((try $s.fallback.why catch null) as $w
+       | if $w == "not signed in" or $w == "reviewer error" then $w else "usage limit" end),
      limit_wait: ((try $s.limit_wait catch null)
        | if type == "object" and (.until | type) == "string"
            and (.until | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
@@ -100,7 +101,7 @@ summary_record() { # RUNDIR RUN
                                | (if .k == "diff" then "audit" else "round" end) + " " + .n
                           else null end),
                    reason: (.reason | if . == "asked" or . == "usage limit" or . == "limit reset" or . == "not signed in"
-                            or . == "unavailable" or . == "first in the order" then . else null end)}))),
+                            or . == "reviewer error" or . == "unavailable" or . == "first in the order" then . else null end)}))),
      items: $items}'
 }
 

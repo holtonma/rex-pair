@@ -45,6 +45,10 @@ cmd_doctor() {
         doc_warn "reviewer $name: usage limit until $(local_clock "$RS_UNTIL"); rounds skip it until then"
         usable="$usable$name,"
         ;;
+      error)
+        doc_warn "reviewer $name: $RS_WHY"
+        usable="$usable$name,"
+        ;;
       *) doc_warn "reviewer $name: $RS_WHY" ;;
     esac
   done

@@ -70,7 +70,7 @@ cmd_open() { # [REPO] [--reviewers LIST | --reviewer NAME [--fallback LIST|none]
     [ "$has_sname" = 0 ] || die "a lane's session is named lane-<repo>-<n>; drop --name."
     case "$lane" in '' | *[!0-9]* | 0*) die "--lane must be a lane number from 1 to 20: $lane" ;; esac
     { [ "${#lane}" -le 2 ] && [ "$lane" -le 20 ]; } || die "--lane must be a lane number from 1 to 20: $lane"
-    repo="$(cd -P "${repo:-.}" 2>/dev/null && pwd -P)" || die "no such folder: ${repo:-.}"
+    repo="$(open_folder "${repo:-.}")" || exit
     lane_settings "$repo" "$lane"
     session_name_check "$LANE_NAME"
     has_sname=1 sname="$LANE_NAME"
@@ -98,7 +98,7 @@ cmd_open() { # [REPO] [--reviewers LIST | --reviewer NAME [--fallback LIST|none]
   else
     [ -z "$max" ] || die "--max only works with --greenlight."
   fi
-  repo="$(cd -P "${repo:-.}" 2>/dev/null && pwd -P)" || die "no such folder: ${repo:-.}"
+  repo="$(open_folder "${repo:-.}")" || exit
 
   local out sid rb name app paneenv=() chip=()
   name="$(basename "$repo")"
@@ -192,6 +192,11 @@ open_order() { # REVIEWERS REVIEWER FALLBACK
 # Check ORDER before Rex is touched. A name that doesn't exist is refused, and so is a
 # reviewer asked for by name (ASKED) that can't run. Any other that can't run now is only
 # mentioned, since rounds skip it; but somebody must be able to.
+# The real path of the folder given to open, or a message naming it as given.
+open_folder() { # PATH
+  (cd -P "$1" 2>/dev/null && pwd -P) || die "no such folder: $(clean_text "$1")"
+}
+
 order_check() { # [ASKED]
   local r usable=""
   for r in ${ORDER//,/ }; do
@@ -205,6 +210,10 @@ order_check() { # [ASKED]
       limit)
         usable=1
         printf 'rex-pair: %s is at its usage limit until %s; rounds skip it until then.\n' "$r" "$(local_clock "$RS_UNTIL")"
+        ;;
+      error)
+        usable=1
+        printf 'rex-pair: %s %s.\n' "$r" "$RS_WHY"
         ;;
       *)
         [ "$r" != "${1:-}" ] || die "the reviewer $r can't run here: $RS_WHY"

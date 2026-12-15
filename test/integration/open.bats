@@ -371,3 +371,15 @@ open_gives() { # ORDER OPEN-ARGS...; with the caller's environment
   assert_output --partial "rounds skip claude for now: not signed in: run 'claude auth login' in a Rex pane, not over SSH"
   assert_output --partial 'codex is at its usage limit until'
 }
+
+@test "open: a folder that doesn't exist is named as given, with or without --lane (#46)" {
+  cr_install
+  missing="$BATS_TEST_TMPDIR/no such lane"
+  run "$CR" open "$missing"
+  assert_failure
+  assert_output --partial "no such folder: $missing"
+  run "$CR" open "$missing" --greenlight --lane 1
+  assert_failure
+  assert_output --partial "no such folder: $missing"
+  refute_output --partial 'no such folder: .'
+}

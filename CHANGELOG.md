@@ -22,6 +22,10 @@ All notable changes to this project are documented here. The format follows
 - A reviewer that isn't signed in is skipped, with the command that signs in. One that stops at
   a sign-in prompt is ended within seconds instead of at the time limit, and the round goes on
   with the next. ([#50](https://github.com/holtonma/rex-pair/issues/50))
+- A reviewer that fails a round by itself (it crashed, timed out, or left no review) is
+  skipped by every session for an hour, and the round runs again on the next reviewer. A review
+  without a verdict still just fails. `rex-pair reviewers` shows the reason.
+  ([#53](https://github.com/holtonma/rex-pair/issues/53))
 - Release-train lanes: `rex-pair open --greenlight --lane N` starts a greenlight session that
   keeps taking items in one repo, with its reviewer and fallback from `lanes` in the repo's
   `.hopper/conductor.json` and a session named `lane-<repo>-<n>`. After each item Claude runs
@@ -52,6 +56,13 @@ All notable changes to this project are documented here. The format follows
   config folder still refuses, and the message now names the file: an `mcp_config.json`
   at any depth, other config, hooks, plugins, rules, scripts, executables, symlinks, or a
   folder that can't be fully read. ([#38](https://github.com/holtonma/rex-pair/issues/38))
+
+### Fixed
+- The agy reviewers work in a `git worktree`: agy is given read access to the shared git folder
+  outside the repo, which it couldn't ask for headless, so every round ended with no output.
+  ([#46](https://github.com/holtonma/rex-pair/issues/46))
+- `open` with a folder that doesn't exist names that folder, not `.`.
+  ([#46](https://github.com/holtonma/rex-pair/issues/46))
 
 ## [0.2.0] - 2026-12-06
 

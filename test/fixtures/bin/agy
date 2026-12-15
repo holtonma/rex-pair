@@ -14,6 +14,10 @@
 #                       Claude model), end with that text, as MOCK_RESULT_ERROR does
 #   MOCK_AGY_SIGNED_OUT `agy login --status` says so (exit 1)
 #   MOCK_AGY_ASKS       ask for a sign-in code as plain text, then hang, before any event
+#   MOCK_AGY_DENY_GIT   fail as below even when the git folder was added
+#   (always)            like the real agy: in a git worktree (.git is a file), a run with no
+#                       --add-dir for the shared git folder ends with no output: headless,
+#                       it can't ask to read .git there
 #   MOCK_MODELS         `agy models` lists these ids (one per line) instead of the default
 #   MOCK_MODELS_FAIL    `agy models` fails (exit 1)
 #   MOCK_MODELS_HANG    `agy models` hangs, with a child; its pid goes in MOCK_MODELS_PIDFILE
@@ -113,6 +117,20 @@ if [ -n "${MOCK_RELEASE:-}" ]; then
 fi
 [ "${MOCK_SLEEP:-0}" != 0 ] && sleep "$MOCK_SLEEP"
 [ -n "${MOCK_JUNK_LINE:-}" ] && printf '%s\n' "$MOCK_JUNK_LINE"
+
+if [ -f .git ]; then
+  common="$(cd -P "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)"
+  added=""
+  i=0
+  while [ "$i" -lt "${#args[@]}" ]; do
+    [ "${args[$i]}" = --add-dir ] && [ "${args[$((i + 1))]}" = "$common" ] && added=1
+    i=$((i + 1))
+  done
+  if [ -z "$added" ] || [ -n "${MOCK_AGY_DENY_GIT:-}" ]; then
+    jq -cn '{event: "result", result: {status: "ERROR", error: "jetski: no output produced \u2014 a tool required the \"read_file\" permission that headless mode cannot prompt for, so it was auto-denied."}}'
+    exit 0
+  fi
+fi
 
 q=agy
 case "$model" in claude-*) q=agy-claude ;; esac

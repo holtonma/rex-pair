@@ -8,6 +8,11 @@
 #                             would need approval is refused in a headless run
 #   --sandbox                 terminal restrictions on, should a command ever get through
 #   --add-dir REVIEW_DIR      read access to the frozen plan and patch outside the repo
+#   --add-dir GIT_DIR         in a git worktree (or with a separate git dir or a submodule),
+#                             read access to the git folders outside the repo: the shared
+#                             .git (objects, refs) and the worktree's own one. Read-only like
+#                             the rest; a plain clone's .git is just as readable. Without
+#                             it, headless agy can't ask to read .git and the round ends.
 # It runs in the repo, can't run the tests, and resumes with --conversation.
 #
 # Checked live with agy 1.5.25 (2026-12), signed in with a Google account:
@@ -144,7 +149,12 @@ reviewer_check() {
   done
   agy_user_check
   # The repo a review reads (open sets it), so a round skips agy before it starts.
-  [ -z "${REX_PAIR_REPO:-}" ] || agy_folder_check "$REX_PAIR_REPO" repo
+  if [ -n "${REX_PAIR_REPO:-}" ]; then
+    agy_folder_check "$REX_PAIR_REPO" repo
+    local g
+    agy_git_dirs "$REX_PAIR_REPO"
+    for g in ${AGY_GIT_DIRS[@]+"${AGY_GIT_DIRS[@]}"}; do agy_folder_check "$g" "repo's git folder"; done
+  fi
   # Last: the safety checks above need no network.
   [ -z "$REVIEWER_MODEL" ] || agy_model_check "$bin"
   return 0
@@ -170,6 +180,33 @@ agy_model_check() { # BIN
     die "$AGY_MODEL_VAR is $(clean_text "$REVIEWER_MODEL"), which agy doesn't list. Run agy models to see them."
 }
 
+# The repo's git folders that lie outside it (a worktree's shared .git and its own folder,
+# a separate git dir): sets AGY_GIT_DIRS, fewest first. A folder inside the repo, or inside
+# one already listed, adds nothing. In a worktree, the main checkout is checked for agy
+# config too (it usually has the same files). Paths from git may be relative: cd -P from
+# the repo resolves them (no --path-format, which older git lacks).
+AGY_GIT_DIRS=()
+agy_git_dirs() { # REPO
+  local repo top out common own d
+  AGY_GIT_DIRS=()
+  repo="$(cd -P "$1" 2>/dev/null && pwd -P)" || return 0
+  top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  top="$(cd -P "$top" 2>/dev/null && pwd -P)" || return 0
+  out="$(git -C "$repo" rev-parse --git-common-dir --git-dir 2>/dev/null)" || return 0
+  common="$(cd "$repo" 2>/dev/null && cd -P "${out%%$'\n'*}" 2>/dev/null && pwd -P)" || return 0
+  own="$(cd "$repo" 2>/dev/null && cd -P "${out#*$'\n'}" 2>/dev/null && pwd -P)" || own="$common"
+  for d in "$common" "$own"; do
+    case "$d/" in "$top"/* | "$repo"/*) continue ;; esac
+    case " ${AGY_GIT_DIRS[*]-} " in *" $d "*) continue ;; esac
+    [ "${#AGY_GIT_DIRS[@]}" -gt 0 ] && case "$d/" in "${AGY_GIT_DIRS[0]}"/*) continue ;; esac
+    AGY_GIT_DIRS+=("$d")
+  done
+  # A worktree: the main checkout holds the shared .git.
+  [ "${common##*/}" != .git ] || [ "${#AGY_GIT_DIRS[@]}" -eq 0 ] ||
+    agy_folder_check "$(dirname "$common")" "main checkout"
+  return 0
+}
+
 # The prompt arrives on stdin and leaves as one stream-json input message: a fixed script,
 # with agy's argv passed through as "$@".
 agy_argv() { # REPO REVIEW_DIR [extra...]
@@ -177,10 +214,16 @@ agy_argv() { # REPO REVIEW_DIR [extra...]
   shift 2
   agy_folder_check "$repo" repo
   agy_folder_check "$dir" "review folder"
+  local g gits=()
+  agy_git_dirs "$repo"
+  for g in ${AGY_GIT_DIRS[@]+"${AGY_GIT_DIRS[@]}"}; do
+    agy_folder_check "$g" "repo's git folder"
+    gits+=(--add-dir "$g")
+  done
   # shellcheck disable=SC2016 # expanded by that sh
   REVIEWER_ARGV=(sh -c 'jq -Rsc "{event: \"user\", message: {content: .}}" | exec "$@"' rex-pair-agy
     "$(reviewer_bin)" -p= --input-format stream-json --output-format stream-json
-    --settings "$AGY_SETTINGS" --sandbox --add-dir "$dir")
+    --settings "$AGY_SETTINGS" --sandbox --add-dir "$dir" ${gits[@]+"${gits[@]}"})
   [ -n "$REVIEWER_MODEL" ] && REVIEWER_ARGV+=(--model "$REVIEWER_MODEL")
   [ -n "$REVIEWER_EFFORT" ] && REVIEWER_ARGV+=(--effort "$REVIEWER_EFFORT")
   [ $# -gt 0 ] && REVIEWER_ARGV+=("$@")

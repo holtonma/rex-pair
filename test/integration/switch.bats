@@ -164,18 +164,21 @@ runjson() { jq -r "$2" "$(run_dir "$1")/run.json"; }
   assert_line 'reviewer: claude'
 }
 
-@test "fallback: none when the failure isn't a usage limit, or on a timeout" {
+@test "fallback: an error of the reviewer's own falls back too; a HOLD or a review without a verdict never" {
   MOCK_VERDICT=HOLD cr_start rev-fb-0003
   REX_PAIR_FALLBACK=claude MOCK_FAIL_EVENT="model overloaded" cr_round rev-fb-0003
+  assert_success
+  assert_output --partial 'fallback reviewer error on codex: rerunning as round 3 on claude'
+  assert_equal "$(status_of rev-fb-0003 fallback.why round-2)" 'reviewer error'
+  rm -f "$HOME/.local/state/rex-pair/limits/codex.json"
+  # A HOLD, and a review with no verdict, stay where they are.
+  MOCK_VERDICT=HOLD REX_PAIR_FALLBACK=claude run "$CR" review --run rev-fb-0003 --reviewer codex -- "$PLAN"
+  assert_success
+  MOCK_VERDICT=none REX_PAIR_FALLBACK=claude run "$CR" review --run rev-fb-0003 --reviewer codex -- "$PLAN"
   assert_failure
-  refute_output --partial 'fallback'
-  assert_equal "$(status_of rev-fb-0003 'fallback // "none"' round-2)" none
-  # A timeout never falls back, whatever it printed.
-  REX_PAIR_TIMEOUT=1 MOCK_SLEEP=5 MOCK_STDERR="$LIMIT" REX_PAIR_FALLBACK=claude cr_round rev-fb-0003
-  assert_failure
-  assert_equal "$(status_of rev-fb-0003 outcome round-3)" timeout
-  refute_output --partial 'rerunning'
-  assert [ ! -e "$(run_dir rev-fb-0003)/round-4.status.json" ]
+  assert_equal "$(status_of rev-fb-0003 outcome round-5)" invalid
+  assert_equal "$(status_of rev-fb-0003 'fallback // "none"' round-5)" none
+  assert [ ! -e "$(run_dir rev-fb-0003)/round-6.status.json" ]
 }
 
 @test "fallback: an unknown name in the order is skipped, with the reason" {

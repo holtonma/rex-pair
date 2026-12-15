@@ -200,17 +200,19 @@ asks_sign_in() { # PRE
     cat "$1.stderr.txt" "$1.events.jsonl" 2>/dev/null | LC_ALL=C grep -Eiq "$SIGNED_OUT_RE"
 }
 
-# After a round: whether to rerun it, and who runs it (pick_reviewer, order.sh). Only a usage
-# limit or a missing sign-in does that, and it is recorded first, for every session; with no
-# record there is no rerun, so this can't go round in circles. Sets RERUN_WHY, FALLBACK_NOTE
-# (a banner line) and one of:
+# After a round: whether to rerun it, and who runs it (pick_reviewer, order.sh). A usage
+# limit, a missing sign-in, or the reviewer failing by itself (it crashed, timed out, or left
+# no review at all) does that; a review without a verdict is left to the usual retry. Each is
+# recorded first, for every session, so the next pick skips that reviewer; with no record
+# there is no rerun, so this can't go round in circles. Sets RERUN_WHY, FALLBACK_NOTE (a
+# banner line) and one of:
 #   FALLBACK_TO         who runs the next round now
 #   LIMIT_WAIT          (JSON) everyone is at a limit: the next round waits for the first reset
 #   FALLBACK_EXHAUSTED  (JSON) nobody can run, for other reasons than a limit
 RERUN_WHY="" FALLBACK_NOTE=""
-rerun_decide() { # OUTCOME
+rerun_decide() { # OUTCOME VERDICT EXIT-CODE
   FALLBACK_TO="" FALLBACK_NOTE="" FALLBACK_EXHAUSTED="" LIMIT_SEEN="" LIMIT_RESET="" LIMIT_WAIT="" RERUN_WHY=""
-  local text why skipped
+  local text why skipped detail=""
   case "$1" in
     ok)
       limit_clear "$REVIEWER_NAME" "$START_EPOCH"
@@ -218,7 +220,7 @@ rerun_decide() { # OUTCOME
       ;;
     failed) text="$REVIEWER_ERROR
 $(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" ;;
-    invalid) text="$REVIEWER_ERROR" ;;
+    invalid | timeout) text="$REVIEWER_ERROR" ;;
     *) return 0 ;;
   esac
   if usage_limited "$text"; then
@@ -226,10 +228,20 @@ $(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" ;;
     LIMIT_RESET="$(limit_reset_epoch "$text" "$(date +%s)")"
   elif [ -e "$PRE.signin" ] || signed_out "$text"; then
     why=sign-in RERUN_WHY="not signed in"
+  elif [ -z "${2:-}" ] && { [ "$1" != invalid ] || [ ! -s "$PRE.review.md" ]; }; then
+    why=error RERUN_WHY="reviewer error"
+    case "$1" in
+      timeout) detail="timed out after $(fmt_secs "$(($(date +%s) - START_EPOCH))")" ;;
+      invalid) detail="no review" ;;
+      *) detail="exit code ${3:-?}" ;;
+    esac
+    text="$(printf '%s\n' "$REVIEWER_ERROR" | awk 'NF { print; exit }')"
+    [ -n "$text" ] || text="$(awk 'NF { l = $0 } END { print l }' "$PRE.stderr.txt" 2>/dev/null)"
+    [ -z "$text" ] || detail="$detail: $(clean_text "$text" | cut -c 1-200)"
   else
     return 0
   fi
-  if ! limit_record "$REVIEWER_NAME" "$why" "$LIMIT_RESET"; then
+  if ! limit_record "$REVIEWER_NAME" "$why" "$LIMIT_RESET" "$detail"; then
     FALLBACK_NOTE="$RERUN_WHY on $REVIEWER_NAME, but $(limits_dir) can't be written; not rerunning"
     return 0
   fi
@@ -243,6 +255,9 @@ $(tail -c 600 "$PRE.stderr.txt" 2>/dev/null)" ;;
       '{until_epoch: $u, until: ($u | todate), next: $next,
         reviewer: ([.[] | select(.why == "limit" and .until == $u)][0].reviewer)}' <<<"$PICK_SKIPPED")"
     FALLBACK_NOTE="$RERUN_WHY on $REVIEWER_NAME; nobody else can run now, so $(kind_word "$KIND") $((N + 1)) waits"
+  elif [ "$why" = error ]; then
+    # Nobody else: an ordinary failed round, which a retry by hand may run again here.
+    FALLBACK_NOTE="$RERUN_WHY on $REVIEWER_NAME; no other reviewer can run now: $skipped"
   else
     FALLBACK_EXHAUSTED="$PICK_SKIPPED"
     FALLBACK_NOTE="$RERUN_WHY on $REVIEWER_NAME; no reviewer can run: $skipped"
@@ -493,7 +508,7 @@ run_round() { # RUN [round|diff] [BASE-REF]
     outcome=ok
   fi
   # Decided before the final status, so a waiter never sees the failure without its rerun.
-  rerun_decide "$outcome"
+  rerun_decide "$outcome" "$verdict" "$code"
   write_status "$outcome" "$verdict" "$code"
   STATUS_FINAL=1
   drop_lock

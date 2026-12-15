@@ -16,8 +16,9 @@ Always run rex-pair by its full path, @REX_PAIR@, never a bare `rex-pair`.
    command, using the N from `next`. It prints the outcome, the verdict, who reviewed and the
    paths of the status file and the review, and gives up after 25 minutes; if it does, tell me.
    Never poll the pane. Read the review file it names. Choosing the reviewer is the review
-   pane's job: it skips one at a usage limit or not signed in, and reruns the round on the next
-   (`fallback:` and `skipped:` lines). When all are at a limit it waits for a reset and then
+   pane's job: it skips one at a usage limit, not signed in, or that just failed a round by
+   itself (crashed, timed out, no review), and reruns the round on the next (`fallback:` and
+   `skipped:` lines). When all are at a limit it waits for a reset and then
    runs the round itself: `wait` prints a `limit:` line and keeps waiting, for hours if need
    be. Don't stop, ask or switch reviewers because of a limit.
 3. On HOLD, check each finding against the code yourself. Fold the valid ones into the plan,
@@ -55,8 +56,8 @@ go back to the loop above and ask as usual.
    `not signed in`, add it to the PR with the command it names. Only `fallback: no reviewer can
    run: ...` or `did not start: no reviewer can run: ...` means nobody can review, for another
    reason than a limit: park (step 9; still in plan mode, that ends the run) with that line.
-   Any other failure (failed, timeout, invalid): retry the round once, then park. A HOLD never
-   switches reviewers.
+   A round that still ends failed, timeout or invalid (no other reviewer was free, or the
+   review had no verdict): retry it once, then park. A HOLD never switches reviewers.
 5. Implement right after SHIP, without pausing. Don't edit that plan while its implementation is
    in progress.
 6. Run the diff audits as above, up to 3. With findings still unresolved after the third, open
