@@ -37,7 +37,8 @@ The background story: [Exploring Rex (Part 1): addressable panes](https://holton
 
 ## Requirements
 
-- macOS (Rex is macOS-only), bash 3.2 or later, and `jq`
+- macOS or Linux, bash 3.2 or later, and `jq`. On Linux, run it in Rex sessions on that machine,
+  and connect to them from the Rex app on a Mac
 - [Rex](https://www.superlogical.com/rex) and [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 - At least one reviewer CLI, signed in: [Codex](https://github.com/openai/codex), Claude Code,
   or the [Antigravity CLI](https://antigravity.google/product/antigravity-cli/) (`agy`; run
@@ -472,8 +473,11 @@ read-only by an OS sandbox and can run the tests. Use Claude if you don't have C
 read-only by policy and can't run tests. Use agy to review with your Google account; it's read-only by policy
 too, and can't run tests.
 
-**Does it work outside Rex, or on Linux?** No. It drives Rex panes, and Rex is macOS-only.
-CI also runs on Linux, to keep the shell code portable.
+**Does it work on Linux?** Yes, with Rex installed on the Linux machine. Add that machine as a
+remote host in the Rex app on your Mac, and its sessions show up beside your local ones. CI runs
+on macOS and Linux.
+
+**Does it work outside Rex?** No. It drives Rex panes.
 
 **Can the reviewer change my code?** No: see [Reviewers](#reviewers) for how each one is held
 read-only, and [SECURITY.md](SECURITY.md) for the details.
