@@ -29,6 +29,13 @@ REVIEWER_EFFORTS="low medium high xhigh max"
 
 reviewer_bin() { printf '%s' "${REX_PAIR_CLAUDE_BIN:-claude}"; }
 
+# `claude auth status` prints JSON; only a plain "loggedIn": false counts as signed out.
+REVIEWER_LOGIN="claude auth login"
+reviewer_signed_in() {
+  ! run_limited 10 "$(reviewer_bin)" auth status 2>/dev/null |
+    jq -e 'type == "object" and .loggedIn == false' >/dev/null 2>&1
+}
+
 reviewer_check() {
   local bin h flag flags="--print --restricted --tools --permission-mode --add-dir --output-format --resume --strict-mcp-config"
   reviewer_opt_check REX_PAIR_CLAUDE_MODEL "$REVIEWER_MODEL" model

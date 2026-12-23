@@ -42,21 +42,19 @@ cr_wait() { run "$CR" wait "$@" -- "$PLAN"; }
   cr_install
   run "$CR" open "$TREPO" --greenlight --lane 2
   assert_success
-  assert_output --partial 'lane 2 of o/app (reviewer codex, fallback claude); it keeps taking items.'
+  assert_output --partial 'lane 2 of o/app; it keeps taking items.'
   refute_output --partial 'up to'
   # hopper ran in the repo folder.
   run grep -Fx "cwd=$TREPO" "$MOCK_LOG"
   assert_success
   run rex_call new
   assert_line lane-app-2
-  assert_line REX_PAIR_REVIEWER=codex
-  assert_line REX_PAIR_FALLBACK=claude
+  assert_line REX_PAIR_REVIEWERS=codex,claude
   assert_line REX_PAIR_LANE=2
   assert_line REX_PAIR_LANE_REPO=o/app
   refute_output --partial GREENLIGHT
   run rex_call split
   assert_line REX_PAIR_GREENLIGHT=1
-  assert_line REX_PAIR_FALLBACK=claude
   assert_line REX_PAIR_LANE=2
   assert_line REX_PAIR_LANE_REPO=o/app
   refute_output --partial REX_PAIR_GREENLIGHT_MAX
@@ -84,15 +82,22 @@ cr_wait() { run "$CR" wait "$@" -- "$PLAN"; }
   assert_equal "$(printf '%s\n' "$output" | tail -n 3 | paste -sd' ' -)" '--model opus rex-pair lane: take the next item.'
 }
 
-@test "open --lane: no fallback in the settings means none; the reviewer comes from them" {
+@test "open --lane: lanes.reviewers is the order; without it, lanes.reviewer, then lanes.fallback" {
   cr_install
-  settings '{"repo":"o/app","branch":"main","settings":{"lanes":{"count":1,"reviewer":"claude"}}}'
-  REX_PAIR_REVIEWER=codex REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO" --greenlight --lane 1
-  assert_success
-  assert_output --partial 'reviewer claude, fallback none'
-  run rex_call new
-  assert_line REX_PAIR_REVIEWER=claude
-  assert_line REX_PAIR_FALLBACK=none
+  lane_order() { # LANES-JSON EXPECTED
+    : >"$MOCK_LOG"
+    settings "{\"repo\":\"o/app\",\"branch\":\"main\",\"settings\":{\"lanes\":$1}}"
+    REX_PAIR_REVIEWER=codex REX_PAIR_FALLBACK=codex run "$CR" open "$TREPO" --greenlight --lane 1
+    assert_success
+    run rex_call new
+    assert_line "REX_PAIR_REVIEWERS=$2"
+  }
+  lane_order '{"count":1,"reviewers":["agy","codex","claude"]}' agy,codex,claude
+  lane_order '{"count":1,"reviewers":["agy","codex"],"reviewer":"claude","fallback":["codex"]}' agy,codex
+  lane_order '{"count":1,"reviewer":"agy","fallback":["agy-claude","codex","claude"]}' agy,agy-claude,codex,claude
+  # No fallback means no others; the reviewer named again in it is dropped.
+  lane_order '{"count":1,"reviewer":"claude"}' claude
+  lane_order '{"count":1,"reviewer":"codex","fallback":["codex","claude"]}' codex,claude
 }
 
 @test "open --lane: session names from odd repo names, cut to 64 characters" {
@@ -129,10 +134,14 @@ cr_wait() { run "$CR" wait "$@" -- "$PLAN"; }
   run "$CR" open "$TREPO" --greenlight --lane 1
   assert_failure
   assert_output --partial 'no lanes in .hopper/conductor.json'
-  settings '{"repo":"o/app","branch":"main","settings":{"lanes":{"count":1,"reviewer":"codex","fallback":["codex"]}}}'
+  settings '{"repo":"o/app","branch":"main","settings":{"lanes":{"count":1,"reviewers":["nosuch"]}}}'
   run "$CR" open "$TREPO" --greenlight --lane 1
   assert_failure
-  assert_output --partial '.hopper/conductor.json lanes.fallback must not name the reviewer itself'
+  assert_output --partial "unknown reviewer: nosuch (from lanes.reviewers in o/app's .hopper/conductor.json)"
+  settings '{"repo":"o/app","branch":"main","settings":{"lanes":{"count":1,"reviewers":"codex"}}}'
+  run "$CR" open "$TREPO" --greenlight --lane 1
+  assert_failure
+  assert_output --partial 'must be a list of reviewers'
   MOCK_HOPPER_SETTINGS='hopper: no .hopper/conductor.json on main' MOCK_HOPPER_SETTINGS_EXIT=1 run "$CR" open "$TREPO" --greenlight --lane 1
   assert_failure
   assert_output --partial "hopper couldn't read this repo's lane settings: hopper: no .hopper/conductor.json on main"
@@ -222,74 +231,56 @@ send-key -s session:s1 -b block:claude enter"
 
 SOON="You've hit your usage limit. Try again in 5 minutes."
 
-# Run review args in the background as a lane's review pane, stopping at limit-woke.
-lane_bg() { # FALLBACK REVIEW-ARGS...
-  local fb="$1"
-  shift
-  REX_PAIR_LANE=1 REX_PAIR_FALLBACK="$fb" REX_PAIR_TEST_LIMIT_SLEEP=0 \
+# Run review args in the background as a review pane does. It waits for codex, its only
+# reviewer, until codex_reset; then, at limit-woke, until the test lets it go on.
+lane_bg() { # REVIEW-ARGS...
+  env -u REX_PAIR_TEST_LIMIT_GIVEUP REX_PAIR_LANE=1 REX_PAIR_REVIEWERS=codex \
     REX_PAIR_TEST_PAUSE=limit-woke REX_PAIR_TEST_PAUSE_DIR="$PAUSE" \
-    MOCK_FAIL_EVENT="$SOON" MOCK_FAIL_UNTIL="$BATS_TEST_TMPDIR/reset" MOCK_IS_ERROR="$SOON" \
+    MOCK_FAIL_EVENT="$SOON" MOCK_FAIL_UNTIL="$BATS_TEST_TMPDIR/reset" \
     "$CR" review "$@" -- "$PLAN" >"$BATS_TEST_TMPDIR/bg.out" 2>&1 3>&- &
   BG=$!
 }
+codex_reset() {
+  : >"$BATS_TEST_TMPDIR/reset"
+  limited_until codex "$(($(date +%s) - 1))"
+}
+waiting() { test -e "$(run_dir "$1")/limit-wait.json"; }
 
-@test "limit wait: a one-reviewer lane waits on round 1, then reruns it; wait follows" {
-  lane_bg none --start --run lane-lw-0001
-  assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
+@test "limit wait: a one-reviewer lane waits after round 1, then reruns it; wait follows" {
+  needs_proc_info
+  lane_bg --start --run lane-lw-0001
+  assert wait_for 30 waiting lane-lw-0001
   rd="$(run_dir lane-lw-0001)"
   assert_equal "$(jq -r '.outcome' "$rd/round-1.status.json")" failed
   assert_equal "$(jq -r '.limit.reviewer' "$rd/round-1.status.json")" codex
   assert_equal "$(jq -r '.limit.reset_epoch | type' "$rd/round-1.status.json")" number
   assert_equal "$(jq -r '.limit_wait | "\(.reviewer) \(.next)"' "$rd/round-1.status.json")" 'codex 2'
-  # The limit resets; the pane goes on.
-  : >"$BATS_TEST_TMPDIR/reset"
+  codex_reset
   : >"$PAUSE/limit-woke.go"
   wait "$BG"
   run cat "$BATS_TEST_TMPDIR/bg.out"
-  assert_output --partial 'limit every reviewer is at its usage limit; waiting until'
-  assert_output --partial 'then round 2 runs on codex'
+  assert_output --partial 'every reviewer that can run is at its usage limit: codex (usage limit until'
+  assert_output --partial 'round 2 starts by itself at'
   assert_equal "$(jq -r '.verdict' "$rd/round-2.status.json")" SHIP
-  assert_equal "$(jq -r '.limit_waits' "$rd/run.json")" 1
   assert_equal "$(jq -r '.switches // [] | length' "$rd/run.json")" 0
   cr_wait --run lane-lw-0001 --round 1
   assert_success
-  assert_line --regexp '^limit: every reviewer is at its usage limit; round 2 runs on codex at [0-9T:-]+Z$'
-  assert_line 'outcome: ok'
+  assert_line 'fallback: round 1 failed on codex (usage limit); round 2 waits for a reviewer'
   assert_line 'verdict: SHIP'
   # The summary records the wait.
   run "$CR" summary --run lane-lw-0001 -- "$PLAN"
-  assert_output --regexp 'usage limit; waited until [0-9T:-]+Z for round 2 on codex'
-}
-
-@test "limit wait: codex then claude both limited; resumes with the lane's own reviewer" {
-  MOCK_VERDICT=HOLD cr_start lane-lw-0002
-  lane_bg claude --run lane-lw-0002
-  assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
-  rd="$(run_dir lane-lw-0002)"
-  assert_equal "$(jq -r '.reviewer' "$rd/round-3.status.json")" claude
-  assert_equal "$(jq -r '.limit_wait | "\(.reviewer) \(.next)"' "$rd/round-3.status.json")" 'codex 4'
-  : >"$BATS_TEST_TMPDIR/reset"
-  : >"$PAUSE/limit-woke.go"
-  wait "$BG"
-  assert_equal "$(jq -r '.reviewer' "$rd/round-4.status.json")" codex
-  assert_equal "$(jq -r '.verdict' "$rd/round-4.status.json")" SHIP
-  assert_equal "$(jq -r '.switches[-1] | "\(.from) \(.to) \(.reason)"' "$rd/run.json")" 'claude codex limit reset'
-  cr_wait --run lane-lw-0002 --round 2
-  assert_success
-  assert_line 'fallback: round 2 failed on codex (usage limit); round 3 runs on claude'
-  assert_line --partial 'limit: every reviewer is at its usage limit; round 4 runs on codex at'
-  assert_line 'reviewer: codex'
+  assert_output --regexp 'usage limit; waited until [0-9T:-]+Z for round 2'
 }
 
 @test "limit wait: a fresh wait for the round the pane will run follows the wait" {
-  lane_bg none --start --run lane-lw-0008
-  assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
-  # Round 2 doesn't exist yet. Without the wait in round 1's status, a 2 s wait limit
-  # would give up while the pane is still asleep (held here past that limit).
+  needs_proc_info
+  lane_bg --start --run lane-lw-0008
+  assert wait_for 30 waiting lane-lw-0008
+  # Round 2 doesn't exist yet, and the pane is still asleep past this 2 s limit.
   REX_PAIR_WAIT_TIMEOUT=2 "$CR" wait --run lane-lw-0008 --round 2 -- "$PLAN" >"$BATS_TEST_TMPDIR/w.out" 2>&1 3>&- &
   WP=$!
-  sleep 4
-  : >"$BATS_TEST_TMPDIR/reset"
+  sleep 5
+  codex_reset
   : >"$PAUSE/limit-woke.go"
   wait "$BG"
   code=0
@@ -301,13 +292,13 @@ lane_bg() { # FALLBACK REVIEW-ARGS...
 }
 
 @test "limit wait: after the waiting pane ended, a fresh wait reports a round retried by hand" {
-  lane_bg none --start --run lane-lw-0009
-  assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
+  needs_proc_info
+  lane_bg --start --run lane-lw-0009
+  assert wait_for 30 waiting lane-lw-0009
   kill "$BG"
   wait "$BG" || true
-  # The retry runs on claude, not the reviewer the wait named. It is held after taking the
-  # lock, before round 2's status exists, while the fresh wait starts.
-  rm -f "$PAUSE"/*.reached "$PAUSE"/*.go
+  # The retry runs on claude. It is held after taking the lock, before round 2's status
+  # exists, while the fresh wait starts.
   REX_PAIR_TEST_PAUSE=lock-taken REX_PAIR_TEST_PAUSE_DIR="$PAUSE" \
     "$CR" review --run lane-lw-0009 --reviewer claude -- "$PLAN" >"$BATS_TEST_TMPDIR/retry.out" 2>&1 3>&- &
   RP=$!
@@ -322,7 +313,7 @@ lane_bg() { # FALLBACK REVIEW-ARGS...
   wait "$WP" || code=$?
   run cat "$BATS_TEST_TMPDIR/w.out"
   assert_equal "$code" 0
-  refute_output --partial 'limit'
+  refute_output --partial 'limit:'
   assert_line 'reviewer: claude'
   assert_line 'verdict: SHIP'
 }
@@ -331,9 +322,9 @@ lane_bg() { # FALLBACK REVIEW-ARGS...
   MOCK_VERDICT=SHIP cr_start lane-lw-0003
   base="$(git -C "$TREPO" rev-parse HEAD)"
   printf 'change\n' >>"$TREPO/file.txt"
-  lane_bg none --diff --run lane-lw-0003 --base "$base"
-  assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
-  : >"$BATS_TEST_TMPDIR/reset"
+  lane_bg --diff --run lane-lw-0003 --base "$base"
+  assert wait_for 30 waiting lane-lw-0003
+  codex_reset
   : >"$PAUSE/limit-woke.go"
   wait "$BG"
   rd="$(run_dir lane-lw-0003)"
@@ -342,10 +333,11 @@ lane_bg() { # FALLBACK REVIEW-ARGS...
 }
 
 @test "limit wait: a round run during the wait stops the pane without resuming" {
-  lane_bg none --start --run lane-lw-0004
+  lane_bg --start --run lane-lw-0004
+  assert wait_for 30 waiting lane-lw-0004
+  codex_reset
   assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
-  : >"$BATS_TEST_TMPDIR/reset"
-  MOCK_FAIL_UNTIL="$BATS_TEST_TMPDIR/reset" MOCK_FAIL_EVENT="$SOON" cr_round lane-lw-0004
+  cr_round lane-lw-0004
   assert_success
   : >"$PAUSE/limit-woke.go"
   code=0
@@ -357,45 +349,26 @@ lane_bg() { # FALLBACK REVIEW-ARGS...
 }
 
 @test "limit wait: wait says so when the waiting pane's command ends" {
-  lane_bg none --start --run lane-lw-0005
-  assert wait_for 30 test -e "$PAUSE/limit-woke.reached"
+  needs_proc_info
+  lane_bg --start --run lane-lw-0005
+  assert wait_for 30 waiting lane-lw-0005
+  "$CR" wait --run lane-lw-0005 --round 2 -- "$PLAN" >"$BATS_TEST_TMPDIR/w.out" 2>&1 3>&- &
+  WP=$!
+  assert wait_for 30 grep -q '^limit:' "$BATS_TEST_TMPDIR/w.out"
   kill "$BG"
   wait "$BG" || true
-  cr_wait --run lane-lw-0005 --round 1
-  assert_failure
-  assert_line --partial 'limit: every reviewer is at its usage limit; round 2 runs on codex'
-  assert_line 'rex-pair: the limit wait for round 2 stopped (its review pane command ended).'
+  code=0
+  wait "$WP" || code=$?
+  assert_equal "$code" 1
+  run cat "$BATS_TEST_TMPDIR/w.out"
+  assert_line --partial 'round-2 did not start: the review pane command that was to run it ended.'
 }
 
-@test "limit wait: none with no reset time, over 12 hours, or after 3 waits" {
-  MOCK_VERDICT=HOLD cr_start lane-lw-0006
-  REX_PAIR_LANE=1 REX_PAIR_FALLBACK=none MOCK_FAIL_EVENT="usage limit reached" cr_round lane-lw-0006
+@test "limit wait: outside a lane too, and the gate stays shut" {
+  MOCK_FAIL_EVENT="$SOON" cr_start lane-lw-0007
   assert_failure
-  assert_equal "$(status_of lane-lw-0006 'limit_wait.none' round-2)" 'no reset time'
-  assert_equal "$(status_of lane-lw-0006 'limit.reset_epoch' round-2)" null
-  cr_wait --run lane-lw-0006 --round 2
-  assert_failure
-  assert_line 'limit: no wait (no reset time)'
-  assert_line 'outcome: failed'
-  REX_PAIR_LANE=1 REX_PAIR_FALLBACK=none MOCK_FAIL_EVENT="usage limit; try again in 13 hours" cr_round lane-lw-0006
-  assert_failure
-  assert_equal "$(status_of lane-lw-0006 'limit_wait.none' round-3)" 'over 12 hours'
-  jq '.limit_waits = 3' "$(run_dir lane-lw-0006)/run.json" >"$BATS_TEST_TMPDIR/rj" &&
-    mv "$BATS_TEST_TMPDIR/rj" "$(run_dir lane-lw-0006)/run.json"
-  REX_PAIR_LANE=1 REX_PAIR_FALLBACK=none MOCK_FAIL_EVENT="$SOON" cr_round lane-lw-0006
-  assert_failure
-  assert_equal "$(status_of lane-lw-0006 'limit_wait.none' round-4)" 'waited 3 times'
-  assert [ ! -e "$(run_dir lane-lw-0006)/round-5.status.json" ]
-}
-
-@test "limit wait: outside a lane a usage limit never waits" {
-  MOCK_VERDICT=HOLD cr_start lane-lw-0007
-  REX_PAIR_FALLBACK=none MOCK_FAIL_EVENT="$SOON" cr_round lane-lw-0007
-  assert_failure
-  assert_equal "$(status_of lane-lw-0007 'limit_wait // "none"' round-2)" none
-  assert_equal "$(status_of lane-lw-0007 'limit.reviewer' round-2)" codex
-  assert [ ! -e "$(run_dir lane-lw-0007)/round-3.status.json" ]
-  # The gate stays shut: a failed round is no SHIP, lane or not.
+  assert_equal "$(status_of lane-lw-0007 'limit_wait.next' round-1)" 2
+  # A failed round is no SHIP, lane or not.
   REX_PAIR_LANE=1 REX_PAIR_GREENLIGHT=1 cr_check
   assert_equal "$status" 2
 }
@@ -412,7 +385,7 @@ lane_bg() { # FALLBACK REVIEW-ARGS...
   # shellcheck disable=SC2016 # literal text in the rule
   for s in 'REX_PAIR_LANE is set' 'hopper lane next "$REX_PAIR_LANE_REPO" --claim --json' \
     'Lane park:' 'never rebase' 'git merge-base HEAD origin/<default branch>' \
-    "'$REPO_ROOT/bin/rex-pair' handoff --session" 'limit: no wait'; do
+    "'$REPO_ROOT/bin/rex-pair' handoff --session" 'A lane never parks or asks because of a usage limit'; do
     run grep -F -- "$s" "$md"
     assert_success
   done

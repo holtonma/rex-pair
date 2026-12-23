@@ -33,6 +33,9 @@
 #                                           reviewer_prompt_note, runs the reviewer there
 #                                           with TMPDIR=SCRATCH, and removes it afterwards
 #   reviewer_check                          die unless the CLI is usable
+#   REVIEWER_LOGIN, reviewer_signed_in      optional: the command that signs in, and a quick
+#                                           check that fails only when the CLI says plainly
+#                                           that it isn't signed in
 #   reviewer_argv_new OUT REPO REVIEW_DIR   set REVIEWER_ARGV for a new session
 #   reviewer_argv_resume SESSION OUT REPO REVIEW_DIR
 #   reviewer_session_id EVENTS              print the session ID, or nothing
@@ -61,6 +64,16 @@ REVIEWER_EFFORT="${REX_PAIR_CODEX_EFFORT:-}"
 REVIEWER_EFFORTS="low medium high xhigh max"
 
 reviewer_bin() { printf '%s' "${REX_PAIR_CODEX_BIN:-codex}"; }
+
+# `codex login status` knows only Codex's own login, so it isn't asked when a key or another
+# model provider may be in use.
+REVIEWER_LOGIN="codex login"
+reviewer_signed_in() {
+  [ -z "${CODEX_API_KEY:-}${OPENAI_API_KEY:-}" ] || return 0
+  ! grep -Eq '^[[:space:]]*(model_provider|profile)[[:space:]]*=' "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null || return 0
+  case "$(run_limited 10 "$(reviewer_bin)" login status 2>&1)" in "Not logged in"*) return 1 ;; esac
+  return 0
+}
 
 reviewer_check() {
   local bin h r

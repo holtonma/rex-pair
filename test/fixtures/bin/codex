@@ -17,9 +17,17 @@
 #                       exit 75), so a test can act while the reviewer is mid-round
 #   MOCK_FAIL_EVENT     emit Codex's error + turn.failed events with this message, exit 1
 #   MOCK_FAIL_UNTIL     a file: once it exists, MOCK_FAIL_EVENT no longer applies (a limit that reset)
+#   MOCK_LIMITS         a folder: while it holds a file "codex", fail with that text, as above
+#   MOCK_CODEX_LOGIN    what `codex login status` prints (default: logged in)
 #   MOCK_BODY_FILE      write this file's content as the review instead (verdict ignored)
 #   MOCK_MESSAGE        one more agent_message event with this text (any characters)
 set -u
+
+if [ "${1:-} ${2:-}" = "login status" ]; then
+  printf '%s\n' "${MOCK_CODEX_LOGIN:-Logged in using ChatGPT}"
+  case "${MOCK_CODEX_LOGIN:-}" in Not*) exit 1 ;; esac
+  exit 0
+fi
 
 help_text() { # the flags codex-review checks for
   local flags="--json --output-last-message -o --sandbox -s -C --cd --skip-git-repo-check --model -m"
@@ -102,6 +110,7 @@ if [ "${MOCK_SLEEP:-0}" != 0 ]; then
   sleep "$MOCK_SLEEP"
 fi
 
+[ -f "${MOCK_LIMITS:-/nonexistent}/codex" ] && MOCK_FAIL_EVENT="$(cat "$MOCK_LIMITS/codex")"
 if [ -n "${MOCK_FAIL_EVENT:-}" ] && ! { [ -n "${MOCK_FAIL_UNTIL:-}" ] && [ -e "$MOCK_FAIL_UNTIL" ]; }; then
   printf '{"type":"error","message":"%s"}\n' "$MOCK_FAIL_EVENT"
   printf '{"type":"turn.failed","error":{"message":"%s"}}\n' "$MOCK_FAIL_EVENT"

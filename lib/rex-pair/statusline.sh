@@ -69,11 +69,13 @@ statusline_pick() { # SESSION-ID CURRENT-DIR PROJECT-DIR NOW
   return 1
 }
 
-# Is the run's last round or last audit marked running? (Cheap: no gate check.)
+# Is the run's last round or last audit marked running, or the next one waiting for a limit?
+# (Cheap: no gate check.)
 statusline_running() { # RUNDIR
   local nr nd f
   nr="$(status_last "$1" round)"
   nd="$(status_last "$1" diff)"
+  if limit_waiting "$1" round "$((nr + 1))" || limit_waiting "$1" diff "$((nd + 1))"; then return 0; fi
   for f in "$1/round-$nr.status.json" "$1/diff-$nd.status.json"; do
     [ -f "$f" ] && jq -e '.outcome == "running"' "$f" >/dev/null 2>&1 && return 0
   done
@@ -93,7 +95,9 @@ statusline_text() { # MATCH FINDINGS-COUNT
              elif . < 3600 then "\(. / 60 | floor)m\(. % 60 | two)s"
              else "\(. / 3600 | floor)h\((. / 60 | floor) % 60 | two)m" end;
     (if $match == "repo" then " · " + (.plan_name | clean | .[0:24]) else "" end) as $plan |
-    if .item == null then "rex-pair · review started\($plan)"
+    if .waiting then
+      "\($y)rex-pair ⏳ \(.waiting.kind) \(.waiting.n) · all at usage limits until \(.waiting.until_epoch | localtime | strftime("%b %d %H:%M"))\($plan)\($z)"
+    elif .item == null then "rex-pair · review started\($plan)"
     else .item as $i | "\($i.kind) \($i.n)" as $what |
       if $i.outcome == "running" then
         if $i.runner_alive then "\($y)rex-pair ⏳ \($what) · \(.reviewer | clean) · \(.age_s | dur)\($plan)\($z)"

@@ -99,7 +99,32 @@ reviewer_opt_check() { # VAR VALUE model|effort [ALLOWED-EFFORTS...]
   die "$var must be one of: $*. Got: $v"
 }
 
-# Whether LIST is a fallback list: one to 8 reviewer names, separated by commas.
-fallback_list_ok() { # LIST
-  printf '%s' "$1" | LC_ALL=C grep -Eqx '[a-z0-9-]{1,32}(,[a-z0-9-]{1,32}){0,7}'
-}
+# Run a command for at most SECONDS, with no input; prints its output and returns its exit
+# code, or 124 when time ran out. It runs in its own process group, killed whole when time
+# runs out, and writes to temp files, so nothing it leaves behind can hold a pipe open.
+run_limited() ( # SECONDS COMMAND...
+  limit="$1" i=0
+  shift
+  tmp="$(mktemp "${TMPDIR:-/tmp}/rex-pair-run.XXXXXX")" || exit 1
+  trap 'rm -f "$tmp" "$tmp.err"' EXIT
+  set -m
+  "$@" </dev/null >"$tmp" 2>"$tmp.err" &
+  pid=$!
+  set +m
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$i" -ge $((limit * 10)) ]; then
+      kill -TERM -- "-$pid" 2>/dev/null
+      sleep 0.2
+      kill -KILL -- "-$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      exit 124
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  wait "$pid"
+  code=$?
+  cat "$tmp"
+  cat "$tmp.err" >&2
+  exit "$code"
+)

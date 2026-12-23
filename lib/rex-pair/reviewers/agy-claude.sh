@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Reviewer adapter: agy (Google's Antigravity CLI) on a Claude model. agy keeps two quotas,
 # "Gemini Models" and "Claude and GPT models" (agy usage), so when the agy reviewer hits
-# its Gemini limit, a review can fall back to this one (REX_PAIR_FALLBACK=agy-claude,...).
+# its Gemini limit, the next round can run on this one (it is in the default order).
 #
 # Everything but the name and the model is agy.sh's: the same read-only settings, sandbox,
 # config checks and event parsing. agy's model names carry the effort

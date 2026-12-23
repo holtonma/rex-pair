@@ -64,8 +64,8 @@ reviewer_app() { # REVIEWER-NAME
 
 # Tell Rex the review pane's state (working, done or error), which its chrome shows, on the
 # rex-pair record, with the reviewer's app ID. A round's start also rewrites the pane's root
-# record as idle with that app, so the chip names the reviewer that runs now (a fallback
-# starts a new run with another reviewer in the same pane). Only literals and the checked
+# record as idle with that app, so the chip names the reviewer that runs now (a rerun
+# after a limit starts another reviewer in the same pane). Only literals and the checked
 # app ID go into the sequence.
 program_status() { # working|done|error
   [ "${PSTATUS:-0}" = 1 ] || return 0
