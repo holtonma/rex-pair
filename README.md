@@ -2,6 +2,10 @@
 
 **A second agent reviews Claude Code's plan before Claude is allowed to act on it.**
 
+![A Rex window with two panes. On the left, Claude Code is writing code. On the right, the reviewer's notes on the plan end with "No new issues found" and "VERDICT: SHIP".](docs/images/agent-and-reviewer.png)
+
+*Claude Code on the left, the reviewer on the right. The plan got its SHIP in round 3, so Claude is now writing the code.*
+
 rex-pair opens a [Rex](https://www.superlogical.com/rex) session with two panes: Claude Code on
 the left, a read-only reviewer (Codex, Claude, or Google's Antigravity CLI, `agy`) on the right. When Claude finishes a plan, it
 sends it to the reviewer and revises until the reviewer says `VERDICT: SHIP`. A hook blocks
